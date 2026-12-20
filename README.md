@@ -48,6 +48,20 @@ A new device starts with the roster and records from the paper tracker kept at
 Girls Behind the Glass (8 November 2026). They are ordinary records and can be
 edited or deleted.
 
+## Demo event
+
+**Event > Demo: morning of day 1** shows a made-up two-day competition as the
+pit sees it first thing on day 1: twelve qualification matches posted and none
+played, one test round at 07:40, and one practice match (`P1`) logged by hand.
+Use it to show the page to someone or to practise logging.
+
+- It always happens today, so it reads the same whenever it is opened.
+- The schedule is made on the device. Nothing is fetched, and the other team
+  numbers (9001 and up) are invented.
+- Anything logged at the demo is saved like any other record, but demo records
+  are left out of the "All events" numbers and the spreadsheet export.
+- "Automatic" never picks the demo. Pick another event to leave it.
+
 ## Set up
 
 ### 1. Get the sign-in details (once, free)
@@ -144,6 +158,7 @@ the repository secrets.
 | `public/index.html`, `public/css/` | The page and its styling |
 | `public/js/store.js` | The battery records: roster, match logs, test rounds, statistics, backup |
 | `public/js/seed.js` | The records a new device starts with |
+| `public/js/demo.js` | The demo event: its schedule and starting records |
 | `public/js/matches.js` | Picks out the team's matches and labels them |
 | `public/js/events.js` | Chooses which event to show |
 | `public/js/first.js` | Fetches data from FIRST and converts it to TBA's shape |

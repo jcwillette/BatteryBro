@@ -3,6 +3,7 @@
 // are handled in store.js.
 
 import { BUILT_IN_API_KEY, BUILT_IN_FIRST_KEY, BUILT_IN_FIRST_USERNAME } from './config.js';
+import { DEMO_KEY, demoEvent, demoMatches, isDemo, syncDemo, withoutDemo } from './demo.js';
 import { localDate, pickEvent, sortEvents } from './events.js';
 import * as first from './first.js';
 import { nextMatch, teamKey, teamMatches } from './matches.js';
@@ -59,7 +60,7 @@ const state = {
   matches: [], // our matches at that event, in playing order
   updatedAt: null, // when the schedule was last fetched
   error: null, // message from the last failed fetch
-  source: null, // 'first' or 'tba': where the schedule on screen came from
+  source: null, // 'first', 'tba' or 'demo': where the schedule on screen came from
   firstError: null, // why FIRST was passed over when the backup answered
   saveFailed: false, // the browser refused to store the records
   loading: false,
@@ -118,6 +119,9 @@ async function eventsForYears(years, fetchYear) {
 }
 
 const eventKey = () => state.event?.key ?? NO_EVENT.key;
+
+/** The records that count across events: the demo's only count while the demo is on screen. */
+const countedData = () => (isDemo(state.event) ? state.data : withoutDemo(state.data));
 
 function clock(date, withSeconds = false) {
   return date.toLocaleTimeString('en-GB', {
@@ -221,17 +225,19 @@ function useCachedSchedule() {
 
 // ---------- loading ----------
 
-/** Every event that can be shown: the team's events plus any with records. */
+/** Every real event that can be shown: the team's events plus any with records. */
 function knownEvents() {
   const byKey = new Map(eventsWithRecords(state.data).map((e) => [e.key, e]));
   for (const event of state.events) byKey.set(event.key, event);
   byKey.delete(NO_EVENT.key);
+  byKey.delete(DEMO_KEY); // offered separately, and never picked automatically
   return sortEvents([...byKey.values()]).reverse();
 }
 
 function chooseEvent() {
   const wanted = state.settings.eventKey;
   const known = knownEvents();
+  if (wanted === DEMO_KEY) return demoEvent(localDate());
   if (wanted !== 'auto') {
     return known.find((e) => e.key === wanted) ?? { key: wanted, name: wanted, start_date: '', end_date: '' };
   }
@@ -257,9 +263,27 @@ async function loadEvents() {
   }
 }
 
+/** The demo event's schedule is made on this device; nothing is fetched. */
+function showDemo() {
+  const today = localDate();
+  if (syncDemo(state.data, today)) persist();
+  state.event = demoEvent(today);
+  state.matches = teamMatches(demoMatches(state.settings.team, today), state.settings.team);
+  state.source = 'demo';
+  state.firstError = null;
+  state.updatedAt = null;
+  state.error = null;
+  state.loading = false;
+  render();
+}
+
 /** Fetch our matches at the event on screen. */
 async function refresh() {
   const event = state.event;
+  if (isDemo(event)) {
+    showDemo();
+    return;
+  }
   if (!event || !hasSource()) {
     render();
     return;
@@ -297,6 +321,11 @@ async function loadAll({ keepEvents = false } = {}) {
   state.source = null;
   state.firstError = null;
   state.event = chooseEvent();
+  if (isDemo(state.event)) {
+    fillEventSelect();
+    showDemo();
+    return;
+  }
   if (state.event) useCachedSchedule();
   fillEventSelect();
   render();
@@ -349,6 +378,8 @@ function renderStatus() {
   status.classList.toggle('is-problem', Boolean(problem));
   if (state.saveFailed) {
     status.textContent = problem;
+  } else if (isDemo(state.event)) {
+    status.textContent = 'Demo event · an example schedule and example records, for practice. Pick another event to leave it.';
   } else if (state.error) {
     const saved = state.updatedAt && state.matches.length
       ? ` Showing the schedule saved at ${clock(state.updatedAt)}.`
@@ -376,9 +407,10 @@ function fillEventSelect() {
     const year = event.start_date.slice(0, 4) || event.key.slice(0, 4);
     options.push(el('option', { value: event.key }, `${year} ${event.name}`));
   }
-  if (wanted !== 'auto' && !known.some((e) => e.key === wanted)) {
+  if (wanted !== 'auto' && wanted !== DEMO_KEY && !known.some((e) => e.key === wanted)) {
     options.push(el('option', { value: wanted }, wanted));
   }
+  options.push(el('option', { value: DEMO_KEY }, demoEvent(localDate()).name));
   select.replaceChildren(...options);
   select.value = wanted;
 }
@@ -655,7 +687,7 @@ function lastReading(stats) {
 }
 
 function rosterRow(battery, scopeKey) {
-  const stats = batteryStats(state.data, battery.id, scopeKey);
+  const stats = batteryStats(countedData(), battery.id, scopeKey);
   const open = () => openBatteryDialog(battery);
   return el(
     'div',
@@ -946,7 +978,7 @@ function openUseDialog(row) {
           { class: 'choices' },
           options.map((battery) => {
             const stats = batteryStats(state.data, battery.id, key);
-            const reading = lastReading(batteryStats(state.data, battery.id, null));
+            const reading = lastReading(batteryStats(countedData(), battery.id, null));
             return el(
               'label',
               { class: 'choice' },
@@ -1102,7 +1134,7 @@ function openBatteryDialog(battery) {
   const name = field('battery-name', 'Name', { value: battery.name, maxlength: '40' });
   const best = el('input', { type: 'checkbox', id: 'battery-best', checked: battery.best });
   const active = el('input', { type: 'checkbox', id: 'battery-active', checked: battery.active });
-  const history = batteryByEvent(state.data, battery.id);
+  const history = batteryByEvent(countedData(), battery.id);
   const records = historyCount(state.data, battery.id);
 
   openSheet({
@@ -1235,6 +1267,7 @@ function finishImport(replace) {
   $('import-confirm').hidden = true;
   if (replace && pendingImport) {
     state.data = pendingImport;
+    syncDemo(state.data, localDate());
     persist();
     fillEventSelect();
     render();
@@ -1249,6 +1282,10 @@ function refreshIfLive() {
   const event = state.event;
   const today = localDate();
   const live = event?.start_date && event.start_date <= today && today <= event.end_date;
+  if (isDemo(event)) {
+    if (event.start_date !== today) showDemo(); // the calendar rolled over
+    return;
+  }
   if (document.visibilityState === 'visible' && live && hasSource() && !state.loading) refresh();
 }
 
@@ -1261,7 +1298,7 @@ function start() {
     history.replaceState(null, '', location.pathname + location.search);
   }
   // Keep the first-run records, so they are still there after a reload.
-  if (!loadData()) persist();
+  if (syncDemo(state.data, localDate()) || !loadData()) persist();
 
   $('open-settings').addEventListener('click', openSettings);
   $('cancel-settings').addEventListener('click', () => $('settings').close());
@@ -1272,7 +1309,7 @@ function start() {
     $('backup-result').textContent = 'Backup saved to this device’s downloads.';
   });
   $('export-csv').addEventListener('click', () => {
-    download(`battery-bro-${localDate()}.csv`, toCsv(state.data), 'text/csv');
+    download(`battery-bro-${localDate()}.csv`, toCsv(withoutDemo(state.data)), 'text/csv');
     $('backup-result').textContent = 'Spreadsheet saved to this device’s downloads.';
   });
   $('import-json').addEventListener('click', () => $('import-file').click());

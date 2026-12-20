@@ -71,7 +71,7 @@ export function parseHash(hash) {
   if (key) out.apiKey = key;
   if (params.get('team')) out.team = cleanTeam(params.get('team'));
   const event = params.get('event')?.trim().toLowerCase();
-  if (event && /^(auto|\d{4}[a-z0-9]+)$/.test(event)) out.eventKey = event;
+  if (event && /^(auto|demo|\d{4}[a-z0-9]+)$/.test(event)) out.eventKey = event;
   return out;
 }
 
