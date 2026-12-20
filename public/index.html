@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Battery Bro · FRC pit crew</title>
+    <meta name="description" content="Tracks FRC robot batteries for the pit crew: which battery ran which match, voltage tests through the day, and how each battery does from event to event.">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#702625">
+    <link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="css/styles.css">
+  </head>
+  <body>
+    <div class="band">
+      <header class="masthead">
+        <img class="logo" src="img/outliers-logo.png" alt="Outliers logo" width="84" height="84">
+        <div class="masthead-text">
+          <p class="kicker" id="kicker">FRC 5687 · Pit crew</p>
+          <h1>Battery Bro</h1>
+        </div>
+        <p class="event-line" id="event-line"></p>
+        <button type="button" class="btn" id="open-settings">Settings</button>
+      </header>
+    </div>
+
+    <div class="page">
+      <div class="statusbar">
+        <p class="status" id="status" role="status"></p>
+        <div class="event-pick">
+          <label for="event">Event</label>
+          <select id="event" class="field">
+            <option value="auto">Automatic (current or next)</option>
+          </select>
+        </div>
+      </div>
+
+      <nav class="views" id="views" aria-label="Sections">
+        <button type="button" class="btn" data-view="matches">Matches</button>
+        <button type="button" class="btn" data-view="tests">Tests</button>
+        <button type="button" class="btn" data-view="batteries">Batteries</button>
+      </nav>
+
+      <main id="app"></main>
+
+      <footer class="footer">
+        <p>
+          Match schedule from
+          <a href="https://frc-events.firstinspires.org/" target="_blank" rel="noopener">FIRST</a>,
+          with
+          <a href="https://www.thebluealliance.com/" target="_blank" rel="noopener">The Blue Alliance</a>
+          as the backup. Battery records are saved in this browser on this device. Use Settings to
+          export a backup.
+        </p>
+      </footer>
+    </div>
+
+    <!-- Filled in by app.js: logging a match, a test round, or editing a battery -->
+    <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+
+    <dialog id="settings" aria-labelledby="settings-title">
+      <form method="dialog" id="settings-form">
+        <h2 id="settings-title">Settings</h2>
+
+        <label for="team">Team number</label>
+        <input id="team" name="team" type="text" inputmode="numeric" pattern="[0-9]{1,5}" required>
+
+        <label for="first-username">FIRST API username</label>
+        <input id="first-username" name="firstUsername" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+
+        <label for="first-key">FIRST API key</label>
+        <input id="first-key" name="firstKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <p class="hint" id="first-hint">
+          The main source of the match schedule. Free: request a username and key at
+          <a href="https://frc-events.firstinspires.org/services/API" target="_blank" rel="noopener">frc-events.firstinspires.org/services/API</a>.
+          They are saved on this device only.
+        </p>
+        <p class="hint" id="first-built-in" hidden>
+          A FIRST username and key are built into this page, so you can leave these empty. A pair
+          entered here is used on this device instead.
+        </p>
+
+        <label for="api-key">The Blue Alliance API key (backup)</label>
+        <input id="api-key" name="apiKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <p class="hint" id="api-key-hint">
+          Used when FIRST cannot be reached. Free: sign in at
+          <a href="https://www.thebluealliance.com/account" target="_blank" rel="noopener">thebluealliance.com/account</a>,
+          add a key under "Read API Keys" and paste it here. It is saved on this device only.
+        </p>
+        <p class="hint" id="api-key-built-in" hidden>
+          A key is built into this page, so you can leave this empty. A key entered here is used
+          on this device instead.
+        </p>
+
+        <div class="dialog-actions">
+          <button type="submit" class="btn btn-primary" value="save">Save settings</button>
+          <button type="button" class="btn" id="cancel-settings">Cancel</button>
+        </div>
+
+        <div class="dialog-section">
+          <h3>Backup</h3>
+          <p class="hint">
+            Battery records live in this browser on this device. Export a backup after each
+            event, and import it to move the records to another device.
+          </p>
+          <button type="button" class="btn" id="export-json">Export backup</button>
+          <button type="button" class="btn" id="export-csv">Export spreadsheet</button>
+          <button type="button" class="btn" id="import-json">Import backup</button>
+          <input id="import-file" type="file" accept="application/json,.json" hidden>
+          <div id="import-confirm" hidden>
+            <p class="hint form-problem" id="import-summary"></p>
+            <button type="button" class="btn" id="import-replace">Replace the records</button>
+            <button type="button" class="btn" id="import-cancel">Keep what is here</button>
+          </div>
+          <p class="hint" id="backup-result" role="status"></p>
+        </div>
+
+        <div class="share">
+          <h3>Set up another device</h3>
+          <p class="hint">
+            This link carries your sign-in details, so the match schedule works on another device
+            straight away. It does not carry battery records. Share it only with your team.
+          </p>
+          <button type="button" class="btn" id="copy-link">Copy set-up link</button>
+          <input id="share-link" type="text" readonly hidden aria-label="Set-up link">
+          <p class="hint" id="copy-result" role="status"></p>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

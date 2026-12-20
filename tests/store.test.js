@@ -1,0 +1,155 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { seedData } from '../public/js/seed.js';
+import {
+  activeRoster,
+  addBattery,
+  batteryByEvent,
+  batteryStats,
+  deleteBattery,
+  emptyData,
+  eventRounds,
+  exportJson,
+  findUse,
+  formatVolts,
+  historyCount,
+  importJson,
+  loadData,
+  nameProblem,
+  parseClock,
+  parseVolts,
+  saveData,
+  saveRound,
+  saveUse,
+  toCsv,
+} from '../public/js/store.js';
+
+function fakeStorage() {
+  const items = new Map();
+  return {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => items.set(key, String(value)),
+  };
+}
+
+test('voltages are read from what was typed', () => {
+  assert.equal(parseVolts('13.2'), 13.2);
+  assert.equal(parseVolts(' 12,96 V'), 12.96);
+  assert.equal(parseVolts(''), null);
+  assert.ok(Number.isNaN(parseVolts('n/a')));
+  assert.ok(Number.isNaN(parseVolts('132')));
+  assert.ok(Number.isNaN(parseVolts('25')));
+});
+
+test('times are read as 24-hour clock times', () => {
+  assert.equal(parseClock('9:17'), '09:17');
+  assert.equal(parseClock('1405'), '14:05');
+  assert.equal(parseClock(''), null);
+  assert.ok(Number.isNaN(parseClock('25:00')));
+  assert.ok(Number.isNaN(parseClock('2pm')));
+});
+
+test('voltages are shown with one or two decimals', () => {
+  assert.equal(formatVolts(14), '14.0');
+  assert.equal(formatVolts(13.3), '13.3');
+  assert.equal(formatVolts(12.96), '12.96');
+  assert.equal(formatVolts(null), '');
+});
+
+test('the roster can grow, and names must be new', () => {
+  const data = emptyData();
+  const { battery } = addBattery(data, '  Rainbow Dash ');
+  assert.equal(battery.name, 'Rainbow Dash');
+  assert.match(addBattery(data, 'rainbow dash').problem, /already/);
+  assert.match(nameProblem(data, ''), /name/);
+  assert.equal(nameProblem(data, 'Rainbow Dash', battery.id), '');
+  battery.active = false;
+  assert.match(nameProblem(data, 'Rainbow Dash'), /off the roster/);
+  assert.equal(activeRoster(data).length, 0);
+});
+
+test('best batteries are listed first', () => {
+  const data = seedData();
+  data.batteries.find((b) => b.name === 'Rarity').best = true;
+  assert.deepEqual(activeRoster(data).slice(0, 2).map((b) => b.name), ['Rarity', 'Apple Jack']);
+});
+
+test('logging a match again replaces the earlier log', () => {
+  const data = seedData();
+  const before = data.uses.length;
+  saveUse(data, { eventKey: '2026nhalt1', matchId: 'qm2', label: 'Q2', batteryId: 'seed-ra', beak: 13.1 });
+  assert.equal(data.uses.length, before);
+  const use = findUse(data, '2026nhalt1', 'qm2');
+  assert.equal(use.batteryId, 'seed-ra');
+  assert.equal(use.date, '2026-11-08'); // kept from the earlier log
+  // Saving an empty log removes it.
+  saveUse(data, { eventKey: '2026nhalt1', matchId: 'qm2', label: 'Q2' });
+  assert.equal(findUse(data, '2026nhalt1', 'qm2'), null);
+});
+
+test('a test round keeps only the batteries that were checked', () => {
+  const data = seedData();
+  const round = saveRound(data, {
+    eventKey: '2027mepin',
+    date: '2027-03-05',
+    time: '09:30',
+    readings: [
+      { batteryId: 'seed-gj', volts: 13.4, notes: '' },
+      { batteryId: 'seed-sb', volts: null, notes: '' },
+      { batteryId: 'seed-ct', volts: null, notes: 'in bot' },
+    ],
+  });
+  assert.equal(round.readings.length, 2);
+  assert.deepEqual(eventRounds(data, '2027mepin').map((r) => r.time), ['09:30']);
+  assert.equal(eventRounds(data, '2026nhalt1').length, 4);
+});
+
+test('statistics cover one event or all of them', () => {
+  const data = seedData();
+  const here = batteryStats(data, 'seed-gj', '2026nhalt1');
+  assert.equal(here.matches, 3);
+  assert.equal(formatVolts(here.avgBeak), '13.4'); // 13.3, 13.5, 13.4
+  assert.equal(formatVolts(here.avgInBot), '12.89'); // 12.8, 12.96, 12.9
+  assert.equal(here.tests, 4);
+  assert.deepEqual(here.last, { volts: 13.4, date: '2026-11-08', time: '17:14' });
+
+  saveUse(data, { eventKey: '2027mepin', matchId: 'qm1', label: 'Q1', date: '2027-03-05', time: '10:00', batteryId: 'seed-gj', beak: 13.0 });
+  assert.equal(batteryStats(data, 'seed-gj', '2027mepin').matches, 1);
+  assert.equal(batteryStats(data, 'seed-gj', null).matches, 4);
+  assert.equal(batteryStats(data, 'seed-gj', null).last.volts, 13.0);
+  // Newest event first; an event the page was never told about is listed by its key.
+  assert.deepEqual(batteryByEvent(data, 'seed-gj').map((x) => x.event.key).sort(), ['2026nhalt1', '2027mepin']);
+});
+
+test('deleting a battery removes its records', () => {
+  const data = seedData();
+  assert.equal(historyCount(data, 'seed-ra'), 4);
+  deleteBattery(data, 'seed-ra');
+  assert.equal(historyCount(data, 'seed-ra'), 0);
+  assert.equal(data.batteries.length, 5);
+  assert.equal(data.rounds.length, 4);
+});
+
+test('records survive being saved and loaded again', () => {
+  const storage = fakeStorage();
+  assert.equal(loadData(storage), null);
+  const data = seedData();
+  data.batteries[0].best = true;
+  assert.equal(saveData(data, storage), true);
+  assert.deepEqual(loadData(storage), data);
+});
+
+test('a backup can be exported and imported', () => {
+  const data = seedData();
+  assert.deepEqual(importJson(exportJson(data)).data, data);
+  assert.match(importJson('not json').problem, /not a Battery Bro backup/);
+  assert.match(importJson('{"batteries": []}').problem, /not a Battery Bro backup/);
+});
+
+test('the spreadsheet has one line per record', () => {
+  const lines = toCsv(seedData()).trim().split('\r\n');
+  assert.equal(lines.length, 1 + 10 + 22);
+  assert.equal(lines[0], 'Event,Date,Time,Kind,Match,Battery,Beak V,In bot V,Out of bot,Notes');
+  assert.equal(lines[1], 'Girls Behind the Glass,2026-11-08,08:03,Test,,Green Jewel,13.3,,,');
+});

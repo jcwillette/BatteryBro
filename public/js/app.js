@@ -1,0 +1,1301 @@
+// Page wiring: loads the match schedule, draws the three views (Matches,
+// Tests, Batteries) and the dialogs that log to them. The records themselves
+// are handled in store.js.
+
+import { BUILT_IN_API_KEY, BUILT_IN_FIRST_KEY, BUILT_IN_FIRST_USERNAME } from './config.js';
+import { localDate, pickEvent, sortEvents } from './events.js';
+import * as first from './first.js';
+import { nextMatch, teamKey, teamMatches } from './matches.js';
+import { seedData } from './seed.js';
+import {
+  buildShareLink,
+  cleanTeam,
+  effectiveApiKey,
+  effectiveFirst,
+  loadSettings,
+  parseHash,
+  saveSettings,
+} from './settings.js';
+import { SOURCE_NAMES, askWithBackup } from './source.js';
+import {
+  NO_EVENT,
+  activeRoster,
+  addBattery,
+  batteryByEvent,
+  batteryStats,
+  deleteBattery,
+  deleteRound,
+  deleteUse,
+  eventRounds,
+  eventsWithRecords,
+  exportJson,
+  findBattery,
+  findUse,
+  formatVolts,
+  historyCount,
+  importJson,
+  loadData,
+  nameProblem,
+  newId,
+  offRoster,
+  parseClock,
+  parseVolts,
+  rememberEvent,
+  saveData,
+  saveRound,
+  saveUse,
+  toCsv,
+} from './store.js';
+import * as tba from './tba.js';
+
+const POLL_MS = 60_000; // Only while the event on screen is running today.
+const CACHE_KEY = 'battery-bro.cache';
+
+const state = {
+  settings: loadSettings(),
+  data: loadData() ?? seedData(),
+  events: [], // the team's events from FIRST or TBA, oldest first
+  event: null, // the event on screen
+  matches: [], // our matches at that event, in playing order
+  updatedAt: null, // when the schedule was last fetched
+  error: null, // message from the last failed fetch
+  source: null, // 'first' or 'tba': where the schedule on screen came from
+  firstError: null, // why FIRST was passed over when the backup answered
+  saveFailed: false, // the browser refused to store the records
+  loading: false,
+};
+
+let lastSignature = '';
+let loadToken = 0;
+
+const $ = (id) => document.getElementById(id);
+
+/** Build a DOM element. Text always goes in as text, never as HTML. */
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value == null || value === false) continue;
+    if (name === 'class') node.className = value;
+    else if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+    else node.setAttribute(name, value === true ? '' : value);
+  }
+  node.append(...children.flat().filter((child) => child != null && child !== false));
+  return node;
+}
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** The best-battery star. Filled gold when `on`. */
+function star(on) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('class', on ? 'star is-on' : 'star');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M10 1.8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z');
+  svg.append(path);
+  return svg;
+}
+
+// ---------- small helpers ----------
+
+const apiKey = () => effectiveApiKey(state.settings, BUILT_IN_API_KEY);
+const firstSignIn = () =>
+  effectiveFirst(state.settings, BUILT_IN_FIRST_USERNAME, BUILT_IN_FIRST_KEY);
+const hasSource = () => Boolean(firstSignIn() || apiKey());
+const builtInFirst = Boolean(effectiveFirst(null, BUILT_IN_FIRST_USERNAME, BUILT_IN_FIRST_KEY));
+
+/** Ask FIRST, falling back to The Blue Alliance. */
+const ask = (askFirst, askTba) =>
+  askWithBackup({ first: firstSignIn(), tbaKey: apiKey(), askFirst, askTba });
+
+/** Events over several years; fails only if every year fails. */
+async function eventsForYears(years, fetchYear) {
+  const results = await Promise.allSettled(years.map(fetchYear));
+  const loaded = results.filter((r) => r.status === 'fulfilled');
+  if (!loaded.length) throw results[0].reason;
+  return loaded.flatMap((r) => r.value);
+}
+
+const eventKey = () => state.event?.key ?? NO_EVENT.key;
+
+function clock(date, withSeconds = false) {
+  return date.toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: withSeconds ? '2-digit' : undefined,
+    hour12: false,
+  });
+}
+
+const nowClock = () => clock(new Date());
+
+/** "2026-11-08" -> "Sun 8 Nov" (with the year when it is not this year). */
+function shortDate(text, { weekday = false } = {}) {
+  const found = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text ?? '');
+  if (!found) return '';
+  const date = new Date(Number(found[1]), Number(found[2]) - 1, Number(found[3]));
+  return date.toLocaleDateString('en-GB', {
+    weekday: weekday ? 'short' : undefined,
+    day: 'numeric',
+    month: 'short',
+    year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+  });
+}
+
+const weekdayOf = (text) => shortDate(text, { weekday: true }).split(' ')[0];
+
+/** Whether the event on screen spans more than one day, so times need a weekday. */
+const multiDay = () => Boolean(state.event?.start_date) && state.event.start_date !== state.event.end_date;
+
+/** A record's time, with the weekday at events longer than a day, or the date when it is not an event day. */
+function recordTime(record) {
+  if (!record.time) return '';
+  const { start_date: start, end_date: end } = state.event ?? {};
+  if (!record.date || !start) return record.time;
+  if (record.date < start || record.date > end) return `${shortDate(record.date)} ${record.time}`;
+  return multiDay() ? `${weekdayOf(record.date)} ${record.time}` : record.time;
+}
+
+/** The date and 24-hour time of a scheduled match, on this device's clock. */
+function matchWhen(match) {
+  if (!match?.time) return { date: '', time: '' };
+  const date = new Date(match.time * 1000);
+  return { date: localDate(date), time: clock(date) };
+}
+
+const volts = (value) => (value == null ? '' : formatVolts(value));
+
+function persist() {
+  state.saveFailed = !saveData(state.data);
+}
+
+function download(filename, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = el('a', { href: url, download: filename });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---------- saved copy of the schedule for bad venue internet ----------
+
+function readCache() {
+  try {
+    return JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+function writeCache() {
+  try {
+    const cache = readCache();
+    const schedules = cache?.team === state.settings.team ? cache.schedules ?? {} : {};
+    if (state.event && state.matches.length) {
+      schedules[state.event.key] = {
+        matches: state.matches,
+        source: state.source,
+        savedAt: state.updatedAt?.getTime() ?? null,
+      };
+    }
+    localStorage.setItem(
+      CACHE_KEY,
+      JSON.stringify({ team: state.settings.team, events: state.events, schedules }),
+    );
+  } catch {
+    // Storage full or blocked: the schedule simply will not be there offline.
+  }
+}
+
+function useCachedSchedule() {
+  const cache = readCache();
+  const saved = cache?.team === state.settings.team ? cache.schedules?.[state.event?.key] : null;
+  if (!saved || !Array.isArray(saved.matches)) return false;
+  state.matches = saved.matches;
+  state.source = saved.source ?? null;
+  state.updatedAt = saved.savedAt ? new Date(saved.savedAt) : null;
+  return true;
+}
+
+// ---------- loading ----------
+
+/** Every event that can be shown: the team's events plus any with records. */
+function knownEvents() {
+  const byKey = new Map(eventsWithRecords(state.data).map((e) => [e.key, e]));
+  for (const event of state.events) byKey.set(event.key, event);
+  byKey.delete(NO_EVENT.key);
+  return sortEvents([...byKey.values()]).reverse();
+}
+
+function chooseEvent() {
+  const wanted = state.settings.eventKey;
+  const known = knownEvents();
+  if (wanted !== 'auto') {
+    return known.find((e) => e.key === wanted) ?? { key: wanted, name: wanted, start_date: '', end_date: '' };
+  }
+  // With no schedule source, fall back to the newest event that has records.
+  return pickEvent(state.events.length ? state.events : known, localDate());
+}
+
+async function loadEvents() {
+  const { team } = state.settings;
+  const year = new Date().getFullYear();
+  const years = [year - 1, year, year + 1];
+  try {
+    const { value } = await ask(
+      (signIn) => eventsForYears(years, (y) => first.fetchTeamEvents(team, y, signIn)),
+      (key) => eventsForYears(years, (y) => tba.fetchTeamEvents(teamKey(team), y, key)),
+    );
+    state.events = sortEvents(value);
+    state.error = null;
+  } catch (error) {
+    state.error = error.message;
+    const cache = readCache();
+    if (cache?.team === team && Array.isArray(cache.events)) state.events = cache.events;
+  }
+}
+
+/** Fetch our matches at the event on screen. */
+async function refresh() {
+  const event = state.event;
+  if (!event || !hasSource()) {
+    render();
+    return;
+  }
+  const token = loadToken;
+  const { team } = state.settings;
+  try {
+    const answer = await ask(
+      (signIn) => first.fetchTeamEventMatches(team, event.key, signIn, event.timezone),
+      (key) => tba.fetchTeamEventMatches(teamKey(team), event.key, key),
+    );
+    if (token !== loadToken) return; // settings changed while we waited
+    state.matches = teamMatches(answer.value, team);
+    state.source = answer.source;
+    state.firstError = answer.firstError;
+    state.updatedAt = new Date();
+    state.error = null;
+    writeCache();
+  } catch (error) {
+    if (token !== loadToken) return;
+    state.error = error.message;
+    if (!state.matches.length) useCachedSchedule();
+  }
+  render();
+}
+
+/** Work out the event and load its schedule. `keepEvents` skips asking for the event list again. */
+async function loadAll({ keepEvents = false } = {}) {
+  loadToken += 1;
+  const token = loadToken;
+  state.loading = hasSource();
+  state.matches = [];
+  state.updatedAt = null;
+  state.error = null;
+  state.source = null;
+  state.firstError = null;
+  state.event = chooseEvent();
+  if (state.event) useCachedSchedule();
+  fillEventSelect();
+  render();
+
+  if (hasSource()) {
+    if (!keepEvents || !state.events.length) {
+      await loadEvents();
+      if (token !== loadToken) return;
+      const chosen = chooseEvent();
+      if (chosen?.key !== state.event?.key) {
+        state.matches = [];
+        state.updatedAt = null;
+      }
+      state.event = chosen;
+      if (state.event && !state.matches.length) useCachedSchedule();
+      fillEventSelect();
+    }
+    if (rememberEvent(state.data, state.event)) persist();
+    await refresh();
+    if (token !== loadToken) return;
+  }
+  state.loading = false;
+  render();
+}
+
+// ---------- header, status and event picker ----------
+
+function renderHeader() {
+  const team = state.settings.team;
+  $('kicker').textContent = `FRC ${team} · Pit crew`;
+  document.title = `Battery Bro · FRC ${team}`;
+  const event = state.event;
+  let line = '';
+  if (event) {
+    line = event.name;
+    if (event.start_date) {
+      line += event.start_date === event.end_date
+        ? ` · ${shortDate(event.start_date)}`
+        : ` · ${shortDate(event.start_date)} to ${shortDate(event.end_date)}`;
+    }
+  }
+  $('event-line').textContent = line;
+}
+
+function renderStatus() {
+  const status = $('status');
+  const problem = state.saveFailed
+    ? 'This browser is not saving the records. Export a backup in Settings before closing the page.'
+    : state.error;
+  status.classList.toggle('is-problem', Boolean(problem));
+  if (state.saveFailed) {
+    status.textContent = problem;
+  } else if (state.error) {
+    const saved = state.updatedAt && state.matches.length
+      ? ` Showing the schedule saved at ${clock(state.updatedAt)}.`
+      : '';
+    status.textContent = `${state.error}${saved}`;
+  } else if (state.loading && !state.updatedAt) {
+    status.textContent = 'Loading the match schedule…';
+  } else if (state.updatedAt) {
+    const from = state.source ? ` from ${SOURCE_NAMES[state.source]}` : '';
+    const backup = state.firstError ? ` (backup in use. ${state.firstError})` : '';
+    status.textContent = `Schedule${from} · updated ${clock(state.updatedAt)}${backup}`;
+  } else if (!hasSource()) {
+    status.textContent = 'Records are saved on this device. No match schedule is connected.';
+  } else {
+    status.textContent = 'Records are saved on this device.';
+  }
+}
+
+function fillEventSelect() {
+  const select = $('event');
+  const wanted = state.settings.eventKey;
+  const options = [el('option', { value: 'auto' }, 'Automatic (current or next)')];
+  const known = knownEvents();
+  for (const event of known) {
+    const year = event.start_date.slice(0, 4) || event.key.slice(0, 4);
+    options.push(el('option', { value: event.key }, `${year} ${event.name}`));
+  }
+  if (wanted !== 'auto' && !known.some((e) => e.key === wanted)) {
+    options.push(el('option', { value: wanted }, wanted));
+  }
+  select.replaceChildren(...options);
+  select.value = wanted;
+}
+
+function renderTabs() {
+  for (const button of $('views').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.view === state.settings.view));
+  }
+}
+
+// ---------- shared pieces ----------
+
+function notice(title, ...body) {
+  return el('section', { class: 'notice' }, el('h2', {}, title), ...body);
+}
+
+function sectionHead(title, count, ...actions) {
+  return el(
+    'div',
+    { class: 'section-head' },
+    el('h2', {}, title, count != null && el('span', { class: 'count' }, ` · ${count}`)),
+    ...actions,
+  );
+}
+
+/** A battery's name, with the star in front when it is tagged best. */
+function batteryName(battery) {
+  if (!battery) return el('span', { class: 'faint' }, 'Not logged');
+  return el(
+    'span',
+    { class: 'name' },
+    battery.best && el('span', { class: 'best-mark' }, star(true), el('span', { class: 'visually-hidden' }, 'Best battery: ')),
+    battery.name,
+    !battery.active && el('span', { class: 'muted' }, ' (off roster)'),
+  );
+}
+
+/** A grid cell with a label that only shows on phones, where there is no header row. */
+function cell(className, label, ...content) {
+  const hasContent = content.some((c) => c != null && c !== false && c !== '');
+  return el(
+    'span',
+    { class: className },
+    label && hasContent && el('span', { class: 'cell-label' }, label),
+    ...content,
+  );
+}
+
+const chip = (match) =>
+  el('span', { class: `chip chip-${match.side}` }, `${match.side} ${match.station}`);
+
+// ---------- Matches view ----------
+
+/** The rows of the match log: scheduled matches first, then any logged by hand or left from a lost schedule. */
+function logRows() {
+  const key = eventKey();
+  const scheduled = new Set(state.matches.map((m) => m.id));
+  const rows = state.matches.map((match) => ({
+    id: match.id,
+    label: match.label,
+    match,
+    ...matchWhen(match),
+    use: findUse(state.data, key, match.id),
+  }));
+  const extra = state.data.uses
+    .filter((u) => u.eventKey === key && !scheduled.has(u.matchId))
+    .map((use) => ({ id: use.matchId, label: use.label, match: null, date: use.date, time: use.time, use }));
+  const all = [...rows, ...extra];
+  // Without a schedule the playing order is unknown, so go by the clock.
+  if (extra.length) {
+    all.sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  }
+  return all;
+}
+
+function upNext(match) {
+  const use = findUse(state.data, eventKey(), match.id);
+  const battery = use?.batteryId ? findBattery(state.data, use.batteryId) : null;
+  const when = matchWhen(match);
+  const partners = match.partners.length ? `With ${match.partners.join(' and ')}` : '';
+  const open = () => openUseDialog({ id: match.id, label: match.label, match, ...when, use });
+  return el(
+    'section',
+    { class: 'next', 'aria-label': 'Next match' },
+    el('div', {}, el('p', { class: 'kicker' }, 'Up next'), el('p', { class: 'display-number' }, match.label)),
+    el(
+      'div',
+      { class: 'next-detail' },
+      el('p', { class: 'next-when' }, recordTime(when) || 'Time not posted', chip(match)),
+      partners && el('p', { class: 'muted' }, partners),
+      battery
+        ? el('p', { class: 'next-battery' }, batteryName(battery), use.beak != null && ` · beak ${volts(use.beak)} V`)
+        : el('p', { class: 'muted' }, 'No battery logged yet'),
+    ),
+    el(
+      'button',
+      { type: 'button', class: battery ? 'btn' : 'btn btn-primary', onclick: open },
+      battery ? 'Edit log' : 'Log battery',
+    ),
+  );
+}
+
+function logRow(row, isNext) {
+  const { use, match } = row;
+  const battery = use?.batteryId ? findBattery(state.data, use.batteryId) : null;
+  const open = () => openUseDialog(row);
+  return el(
+    'div',
+    {
+      class: `row is-tappable${isNext ? ' is-next' : ''}`,
+      onclick: (event) => {
+        if (!event.target.closest('button')) open();
+      },
+    },
+    el('span', { class: 'c-match' }, el('button', { type: 'button', class: 'link-btn', onclick: open }, row.label)),
+    el('span', { class: 'c-time' }, recordTime(row)),
+    el('span', { class: 'c-battery clip' }, use ? batteryName(battery) : el('span', { class: 'faint' }, match?.played ? 'Not logged' : 'Upcoming')),
+    cell('c-beak num', 'Beak', volts(use?.beak)),
+    cell('c-inbot num', 'In bot', volts(use?.inBot)),
+    cell('c-out num', 'Out', use?.outAt ?? ''),
+    el('span', { class: 'c-notes clip' }, use?.notes ?? ''),
+  );
+}
+
+function matchesView() {
+  const rows = logRows();
+  const upcoming = nextMatch(state.matches);
+  const parts = [];
+
+  if (upcoming) {
+    parts.push(upNext(upcoming));
+  } else if (!hasSource() && !rows.length) {
+    parts.push(
+      notice(
+        'Connect the match schedule',
+        el('p', {}, 'Add the free FIRST sign-in details and the team’s matches appear here, ready to log a battery against. Until then, matches can be added by hand.'),
+        el('button', { type: 'button', class: 'btn btn-primary', onclick: openSettings }, 'Open settings'),
+      ),
+    );
+  } else if (state.loading && !rows.length) {
+    parts.push(el('p', { class: 'hint section-head' }, 'Loading the match schedule…'));
+  } else if (!rows.length) {
+    parts.push(
+      notice(
+        'No matches posted yet',
+        el('p', {}, `${state.event?.name ?? 'This event'} has no schedule for team ${state.settings.team} yet. It appears here once FIRST posts it. A practice match can be added by hand.`),
+      ),
+    );
+  }
+
+  const addByHand = el('button', { type: 'button', class: 'btn', onclick: () => openUseDialog(null) }, 'Add a match by hand');
+  parts.push(sectionHead('Match log', rows.length || null, addByHand));
+  if (rows.length) {
+    parts.push(
+      el(
+        'div',
+        { class: 'list matches' },
+        el(
+          'div',
+          { class: 'list-head' },
+          el('span', {}, 'Match'),
+          el('span', {}, 'Time'),
+          el('span', {}, 'Battery'),
+          el('span', { class: 'num' }, 'Beak'),
+          el('span', { class: 'num' }, 'In bot'),
+          el('span', { class: 'num' }, 'Out'),
+          el('span', {}, 'Notes'),
+        ),
+        rows.map((row) => logRow(row, row.id === upcoming?.id)),
+      ),
+      el('p', { class: 'hint', style: 'margin-top: 12px' }, 'Beak and In bot are volts before the match. Out is when the battery came out of the robot.'),
+    );
+  } else {
+    parts.push(el('p', { class: 'hint' }, 'Nothing logged at this event yet.'));
+  }
+  return parts;
+}
+
+// ---------- Tests view ----------
+
+function testsView() {
+  const rounds = eventRounds(state.data, eventKey());
+  const roster = activeRoster(state.data);
+  const add = el(
+    'button',
+    { type: 'button', class: 'btn btn-primary', disabled: !roster.length, onclick: () => openRoundDialog(null) },
+    'New test round',
+  );
+  const parts = [sectionHead('Test rounds', rounds.length || null, add)];
+
+  if (!roster.length) {
+    parts.push(el('p', { class: 'hint' }, 'Add a battery on the Batteries tab first.'));
+    return parts;
+  }
+  if (!rounds.length) {
+    parts.push(
+      el('p', { class: 'hint' }, 'No tests at this event yet. A round is one pass over the batteries with the Battery Beak: the time, and the voltage of each battery checked.'),
+    );
+    return parts;
+  }
+
+  // Batteries on the roster, plus any off it that were tested here.
+  const tested = new Set(rounds.flatMap((r) => r.readings.map((x) => x.batteryId)));
+  const batteries = [...roster, ...offRoster(state.data).filter((b) => tested.has(b.id))];
+  const notes = [];
+  const body = batteries.map((battery) =>
+    el(
+      'tr',
+      {},
+      el('td', {}, batteryName(battery)),
+      rounds.map((round) => {
+        const reading = round.readings.find((x) => x.batteryId === battery.id);
+        if (reading?.notes) notes.push({ round, battery, reading });
+        return el(
+          'td',
+          {},
+          reading?.volts != null ? volts(reading.volts) : el('span', { class: 'faint' }, '–'),
+          reading?.notes && el('span', { class: 'note-mark', title: reading.notes }, '*'),
+        );
+      }),
+    ),
+  );
+  notes.sort((a, b) => `${a.round.date} ${a.round.time}`.localeCompare(`${b.round.date} ${b.round.time}`));
+
+  parts.push(
+    el(
+      'div',
+      { class: 'table-wrap' },
+      el(
+        'table',
+        { class: 'rounds' },
+        el(
+          'thead',
+          {},
+          el(
+            'tr',
+            {},
+            el('th', { scope: 'col' }, 'Battery'),
+            rounds.map((round) =>
+              el(
+                'th',
+                { scope: 'col' },
+                el('button', { type: 'button', class: 'link-btn', onclick: () => openRoundDialog(round), 'aria-label': `Edit the ${round.time} round` }, recordTime(round)),
+              ),
+            ),
+          ),
+        ),
+        el('tbody', {}, body),
+      ),
+    ),
+  );
+  if (notes.length) {
+    parts.push(
+      el(
+        'ul',
+        { class: 'notes-list' },
+        notes.map(({ round, battery, reading }) =>
+          el('li', {}, '* ', el('b', {}, `${recordTime(round)} ${battery.name}`), ` · ${reading.notes}`),
+        ),
+      ),
+    );
+  }
+  parts.push(el('p', { class: 'hint', style: 'margin-top: 12px' }, 'Volts on the Battery Beak. Press a time to change that round.'));
+  return parts;
+}
+
+// ---------- Batteries view ----------
+
+function lastReading(stats) {
+  if (!stats.last) return '';
+  const { last } = stats;
+  const day = last.date && last.date !== localDate() ? ` ${shortDate(last.date)}` : '';
+  return `${volts(last.volts)} V · ${last.time}${day}`;
+}
+
+function rosterRow(battery, scopeKey) {
+  const stats = batteryStats(state.data, battery.id, scopeKey);
+  const open = () => openBatteryDialog(battery);
+  return el(
+    'div',
+    {
+      class: 'row is-tappable',
+      onclick: (event) => {
+        if (!event.target.closest('button')) open();
+      },
+    },
+    el(
+      'span',
+      { class: 'c-star' },
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'star-btn',
+          'aria-pressed': String(battery.best),
+          'aria-label': `Best battery: ${battery.name}`,
+          title: battery.best ? 'Remove the best tag' : 'Tag as a best battery',
+          onclick: () => {
+            battery.best = !battery.best;
+            persist();
+            render();
+          },
+        },
+        star(battery.best),
+      ),
+    ),
+    el('span', { class: 'c-name clip' }, el('button', { type: 'button', class: 'link-btn', onclick: open }, battery.name)),
+    cell('c-matches num', 'Matches', String(stats.matches)),
+    cell('c-beak num', 'Beak', volts(stats.avgBeak)),
+    cell('c-inbot num', 'In bot', volts(stats.avgInBot)),
+    cell('c-test num', 'Tests', volts(stats.avgTest)),
+    el('span', { class: 'c-last clip' }, lastReading(stats)),
+  );
+}
+
+function rosterList(batteries, scopeKey) {
+  return el(
+    'div',
+    { class: 'list roster' },
+    el(
+      'div',
+      { class: 'list-head' },
+      el('span', {}, el('span', { class: 'visually-hidden' }, 'Best')),
+      el('span', {}, 'Battery'),
+      el('span', { class: 'num' }, 'Matches'),
+      el('span', { class: 'num' }, 'Avg beak'),
+      el('span', { class: 'num' }, 'Avg in bot'),
+      el('span', { class: 'num' }, 'Avg test'),
+      el('span', {}, 'Latest reading'),
+    ),
+    batteries.map((battery) => rosterRow(battery, scopeKey)),
+  );
+}
+
+function batteriesView() {
+  const roster = activeRoster(state.data);
+  const off = offRoster(state.data);
+  const scope = state.settings.scope;
+  const scopeKey = scope === 'all' ? null : eventKey();
+
+  const input = el('input', {
+    class: 'field',
+    id: 'new-battery',
+    type: 'text',
+    maxlength: '40',
+    autocomplete: 'off',
+    placeholder: 'New battery name',
+    'aria-label': 'New battery name',
+  });
+  const problem = el('p', { class: 'form-problem', role: 'alert', hidden: true });
+  const addForm = el(
+    'form',
+    {
+      class: 'add',
+      onsubmit: (event) => {
+        event.preventDefault();
+        const result = addBattery(state.data, input.value, localDate());
+        if (result.problem) {
+          problem.textContent = result.problem;
+          problem.hidden = false;
+          input.focus();
+          return;
+        }
+        persist();
+        render({ force: true });
+        $('new-battery')?.focus();
+      },
+    },
+    input,
+    el('button', { type: 'submit', class: 'btn btn-primary' }, 'Add battery'),
+  );
+
+  const scopeButton = (value, label) =>
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn',
+        'aria-pressed': String(scope === value),
+        onclick: () => {
+          state.settings.scope = value;
+          saveSettings(state.settings);
+          render();
+        },
+      },
+      label,
+    );
+  const scopeSwitch = el(
+    'div',
+    { class: 'views is-small', role: 'group', 'aria-label': 'Numbers from' },
+    scopeButton('event', 'This event'),
+    scopeButton('all', 'All events'),
+  );
+
+  const parts = [addForm, problem, sectionHead('Roster', roster.length || null, scopeSwitch)];
+  if (roster.length) {
+    parts.push(rosterList(roster, scopeKey));
+    parts.push(
+      el('p', { class: 'hint', style: 'margin-top: 12px' }, 'Press the star to tag a best battery. Averages are in volts. Press a name to rename it, take it off the roster or see it event by event.'),
+    );
+  } else {
+    parts.push(el('p', { class: 'hint' }, 'No batteries on the roster. Add the first one above.'));
+  }
+  if (off.length) {
+    parts.push(sectionHead('Off the roster', off.length), rosterList(off, scopeKey));
+  }
+  return parts;
+}
+
+// ---------- drawing ----------
+
+function render({ force = false } = {}) {
+  renderHeader();
+  renderStatus();
+  renderTabs();
+
+  // Skip the redraw when nothing changed, so a background refresh does not
+  // wipe a half-typed battery name.
+  const signature = JSON.stringify([
+    state.settings.view,
+    state.settings.scope,
+    state.settings.team,
+    state.event,
+    state.matches,
+    state.data,
+    state.loading,
+    hasSource(),
+    localDate(),
+  ]);
+  if (!force && signature === lastSignature) return;
+  lastSignature = signature;
+
+  const view = state.settings.view;
+  const parts = view === 'tests' ? testsView() : view === 'batteries' ? batteriesView() : matchesView();
+  $('app').replaceChildren(...parts.flat().filter(Boolean));
+}
+
+// ---------- dialogs: shared ----------
+
+/** Show the shared dialog with a form in it. Returns the form. */
+function openSheet({ title, meta, wide = false, body, onSave, onDelete, deleteLabel }) {
+  const dialog = $('sheet');
+  const problem = el('p', { class: 'form-problem', role: 'alert', hidden: true });
+  const fail = (message, field) => {
+    problem.textContent = message;
+    problem.hidden = false;
+    field?.focus();
+  };
+  const form = el(
+    'form',
+    {
+      method: 'dialog',
+      novalidate: true,
+      onsubmit: (event) => {
+        event.preventDefault();
+        problem.hidden = true;
+        if (onSave(fail) === false) return;
+        persist();
+        dialog.close();
+        render();
+      },
+    },
+    el('h2', { id: 'sheet-title' }, title),
+    meta && el('p', { class: 'dialog-meta' }, meta.filter(Boolean).map((part) => (typeof part === 'string' ? el('span', {}, part) : part))),
+    body,
+    problem,
+    el(
+      'div',
+      { class: 'dialog-actions' },
+      el('button', { type: 'submit', class: 'btn btn-primary' }, 'Save'),
+      el('button', { type: 'button', class: 'btn', onclick: () => dialog.close() }, 'Cancel'),
+      onDelete && el('span', { class: 'spacer' }),
+      onDelete && confirmButton(deleteLabel, () => {
+        onDelete();
+        persist();
+        dialog.close();
+        render();
+      }),
+    ),
+  );
+  dialog.classList.toggle('is-wide', wide);
+  dialog.replaceChildren(form);
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+  return form;
+}
+
+/** A delete button that asks once more before it acts. */
+function confirmButton(label, action) {
+  let armed = false;
+  const button = el('button', { type: 'button', class: 'btn btn-danger' }, label);
+  button.addEventListener('click', () => {
+    if (armed) {
+      action();
+      return;
+    }
+    armed = true;
+    button.textContent = 'Press again to confirm';
+  });
+  button.addEventListener('blur', () => {
+    armed = false;
+    button.textContent = label;
+  });
+  return button;
+}
+
+function field(id, label, attrs = {}) {
+  const input = el('input', { id, type: 'text', autocomplete: 'off', ...attrs });
+  return { input, block: el('div', {}, el('label', { for: id }, label), input) };
+}
+
+const voltField = (id, label, value) =>
+  field(id, label, { inputmode: 'decimal', placeholder: '13.2', value: value == null ? '' : formatVolts(value) });
+
+function timeField(id, label, value) {
+  const made = field(id, label, { inputmode: 'numeric', placeholder: '14:05', value: value ?? '' });
+  const now = el('button', { type: 'button', class: 'btn', onclick: () => { made.input.value = nowClock(); } }, 'Now');
+  return { input: made.input, block: el('div', { class: 'with-btn' }, made.block, now) };
+}
+
+/** Read a voltage box; reports a problem and returns undefined when it is not a voltage. */
+function readVolts(input, fail, what) {
+  const value = parseVolts(input.value);
+  if (Number.isNaN(value)) {
+    fail(`${what} should be a voltage such as 13.2.`, input);
+    return undefined;
+  }
+  return value;
+}
+
+function readClock(input, fail, what) {
+  const value = parseClock(input.value);
+  if (Number.isNaN(value)) {
+    fail(`${what} should be a 24-hour time such as 14:05.`, input);
+    return undefined;
+  }
+  return value;
+}
+
+// ---------- dialog: one match's battery ----------
+
+/** `row` is a line of the match log, or null to add a match by hand. */
+function openUseDialog(row) {
+  const key = eventKey();
+  const byHand = !row;
+  const use = row?.use ?? null;
+  const roster = activeRoster(state.data);
+  // Keep the logged battery selectable even after it leaves the roster.
+  const logged = use?.batteryId ? findBattery(state.data, use.batteryId) : null;
+  const options = logged && !logged.active ? [...roster, logged] : roster;
+
+  const label = field('use-label', 'Match', { placeholder: 'Practice 2', maxlength: '20' });
+  const beak = voltField('use-beak', 'Beak voltage', use?.beak);
+  const inBot = voltField('use-inbot', 'In bot voltage', use?.inBot);
+  const out = timeField('use-out', 'Out of bot at', use?.outAt);
+  const notes = el('textarea', { id: 'use-notes', rows: '2' }, use?.notes ?? '');
+
+  const choices = el(
+    'fieldset',
+    {},
+    el('legend', {}, 'Battery'),
+    options.length
+      ? el(
+          'div',
+          { class: 'choices' },
+          options.map((battery) => {
+            const stats = batteryStats(state.data, battery.id, key);
+            const reading = lastReading(batteryStats(state.data, battery.id, null));
+            return el(
+              'label',
+              { class: 'choice' },
+              el('input', { type: 'radio', name: 'battery', value: battery.id, checked: battery.id === use?.batteryId }),
+              el('span', { class: 'clip' }, batteryName(battery)),
+              el(
+                'span',
+                { class: 'reading muted' },
+                reading || 'No readings',
+                stats.matches ? ` · ${stats.matches} ${stats.matches === 1 ? 'match' : 'matches'} here` : '',
+              ),
+            );
+          }),
+        )
+      : el('p', { class: 'hint' }, 'The roster is empty. Add a battery on the Batteries tab first.'),
+  );
+
+  const meta = row?.match
+    ? [recordTime(row), chip(row.match), row.match.played ? 'Played' : 'Not played yet']
+    : row?.time ? [recordTime(row)] : null;
+
+  const form = openSheet({
+    title: byHand ? 'Add a match' : `${row.label} battery`,
+    meta,
+    body: [
+      byHand && label.block,
+      choices,
+      el('div', { class: 'pair' }, beak.block, inBot.block),
+      out.block,
+      el('label', { for: 'use-notes' }, 'Notes'),
+      notes,
+    ],
+    onSave: (fail) => {
+      const name = label.input.value.trim();
+      if (byHand && !name) return fail('Give the match a name, such as Practice 2.', label.input), false;
+      const beakValue = readVolts(beak.input, fail, 'Beak voltage');
+      if (beakValue === undefined) return false;
+      const inBotValue = readVolts(inBot.input, fail, 'In bot voltage');
+      if (inBotValue === undefined) return false;
+      const outAt = readClock(out.input, fail, 'Out of bot');
+      if (outAt === undefined) return false;
+      const batteryId = form.querySelector('input[name="battery"]:checked')?.value ?? null;
+      if (byHand && !batteryId) return fail('Choose the battery that went in.'), false;
+      saveUse(state.data, {
+        eventKey: key,
+        matchId: byHand ? `x-${newId()}` : row.id,
+        label: byHand ? name : row.label,
+        // A match's own start time when known; otherwise when it was logged.
+        date: row?.date || use?.date || localDate(),
+        time: row?.time || use?.time || nowClock(),
+        batteryId,
+        beak: beakValue,
+        inBot: inBotValue,
+        outAt: outAt ?? '',
+        notes: notes.value,
+      });
+      if (rememberEvent(state.data, state.event)) persist();
+      return true;
+    },
+    onDelete: use ? () => deleteUse(state.data, key, use.matchId) : null,
+    deleteLabel: 'Clear this log',
+  });
+  if (byHand) label.input.focus();
+}
+
+// ---------- dialog: a test round ----------
+
+function openRoundDialog(round) {
+  const key = eventKey();
+  const roster = activeRoster(state.data);
+  const inRound = new Set(round?.readings.map((x) => x.batteryId) ?? []);
+  const extra = offRoster(state.data).filter((b) => inRound.has(b.id));
+  const time = timeField('round-time', 'Time checked', round?.time ?? nowClock());
+
+  const rows = [...roster, ...extra].map((battery, index) => {
+    const reading = round?.readings.find((x) => x.batteryId === battery.id);
+    const voltsInput = el('input', {
+      type: 'text',
+      inputmode: 'decimal',
+      autocomplete: 'off',
+      placeholder: '13.2',
+      'aria-label': `${battery.name} voltage`,
+      value: reading?.volts != null ? formatVolts(reading.volts) : '',
+    });
+    const noteInput = el('input', {
+      type: 'text',
+      autocomplete: 'off',
+      placeholder: 'Note',
+      maxlength: '80',
+      'aria-label': `${battery.name} note`,
+      value: reading?.notes ?? '',
+    });
+    return {
+      battery,
+      voltsInput,
+      noteInput,
+      node: el(
+        'div',
+        { class: 'round-row', 'data-index': String(index) },
+        el('span', { class: 'clip' }, batteryName(battery)),
+        voltsInput,
+        el('span', { class: 'c-note' }, noteInput),
+      ),
+    };
+  });
+
+  openSheet({
+    title: round ? 'Edit test round' : 'New test round',
+    meta: [state.event?.name ?? NO_EVENT.name, round?.date ? shortDate(round.date, { weekday: true }) : shortDate(localDate(), { weekday: true })],
+    wide: true,
+    body: [
+      time.block,
+      el(
+        'div',
+        { class: 'round-rows' },
+        el('div', { class: 'round-row round-head' }, el('span', {}, 'Battery'), el('span', {}, 'Volts'), el('span', { class: 'c-note' }, 'Note')),
+        rows.map((r) => r.node),
+      ),
+      el('p', { class: 'hint', style: 'margin-top: 8px' }, 'Leave a battery empty if it was not checked.'),
+    ],
+    onSave: (fail) => {
+      const at = readClock(time.input, fail, 'Time checked');
+      if (at === undefined) return false;
+      if (at === null) return fail('Enter the time the batteries were checked.', time.input), false;
+      const readings = [];
+      for (const r of rows) {
+        const value = readVolts(r.voltsInput, fail, r.battery.name);
+        if (value === undefined) return false;
+        readings.push({ batteryId: r.battery.id, volts: value, notes: r.noteInput.value });
+      }
+      if (!readings.some((x) => x.volts != null || x.notes.trim())) {
+        return fail('Enter at least one voltage.', rows[0]?.voltsInput), false;
+      }
+      saveRound(state.data, {
+        id: round?.id,
+        eventKey: key,
+        date: round?.date ?? localDate(),
+        time: at,
+        readings,
+      });
+      rememberEvent(state.data, state.event);
+      return true;
+    },
+    onDelete: round ? () => deleteRound(state.data, round.id) : null,
+    deleteLabel: 'Delete this round',
+  });
+  if (!round) rows[0]?.voltsInput.focus();
+}
+
+// ---------- dialog: one battery ----------
+
+function openBatteryDialog(battery) {
+  const name = field('battery-name', 'Name', { value: battery.name, maxlength: '40' });
+  const best = el('input', { type: 'checkbox', id: 'battery-best', checked: battery.best });
+  const active = el('input', { type: 'checkbox', id: 'battery-active', checked: battery.active });
+  const history = batteryByEvent(state.data, battery.id);
+  const records = historyCount(state.data, battery.id);
+
+  openSheet({
+    title: battery.name,
+    meta: battery.addedAt ? [`Added ${shortDate(battery.addedAt)}`] : null,
+    wide: true,
+    body: [
+      name.block,
+      el('label', { class: 'check', for: 'battery-best', style: 'margin-top: 12px' }, best, el('span', {}, 'Best battery', el('span', { class: 'muted' }, ' · shown with a gold star and listed first'))),
+      el('label', { class: 'check', for: 'battery-active', style: 'margin-top: 0' }, active, el('span', {}, 'On the roster', el('span', { class: 'muted' }, ' · untick to retire it and keep its records'))),
+      el(
+        'div',
+        { class: 'dialog-section' },
+        el('h3', {}, 'Event by event'),
+        history.length
+          ? el(
+              'div',
+              { class: 'table-wrap' },
+              el(
+                'table',
+                {},
+                el('thead', {}, el('tr', {},
+                  el('th', { scope: 'col' }, 'Event'),
+                  el('th', { scope: 'col', class: 'num' }, 'Matches'),
+                  el('th', { scope: 'col', class: 'num' }, 'Avg beak'),
+                  el('th', { scope: 'col', class: 'num' }, 'Avg in bot'),
+                  el('th', { scope: 'col', class: 'num' }, 'Avg test'))),
+                el('tbody', {}, history.map(({ event, stats }) =>
+                  el('tr', {},
+                    el('td', {}, event.name, event.start_date && el('span', { class: 'muted' }, ` · ${shortDate(event.start_date)}`)),
+                    el('td', { class: 'num' }, String(stats.matches)),
+                    el('td', { class: 'num' }, volts(stats.avgBeak)),
+                    el('td', { class: 'num' }, volts(stats.avgInBot)),
+                    el('td', { class: 'num' }, volts(stats.avgTest))))),
+              ),
+            )
+          : el('p', { class: 'hint' }, 'No records yet.'),
+      ),
+    ],
+    onSave: (fail) => {
+      const problem = nameProblem(state.data, name.input.value, battery.id);
+      if (problem) return fail(problem, name.input), false;
+      battery.name = name.input.value.trim();
+      battery.best = best.checked;
+      battery.active = active.checked;
+      return true;
+    },
+    onDelete: () => deleteBattery(state.data, battery.id),
+    deleteLabel: records ? `Delete it and its ${records} ${records === 1 ? 'record' : 'records'}` : 'Delete battery',
+  });
+}
+
+// ---------- settings dialog ----------
+
+function openSettings() {
+  $('first-username').value = state.settings.firstUsername;
+  $('first-key').value = state.settings.firstKey;
+  $('first-hint').hidden = builtInFirst;
+  $('first-built-in').hidden = !builtInFirst;
+  $('api-key').value = state.settings.apiKey;
+  $('api-key-hint').hidden = Boolean(BUILT_IN_API_KEY);
+  $('api-key-built-in').hidden = !BUILT_IN_API_KEY;
+  $('team').value = state.settings.team;
+  $('share-link').hidden = true;
+  $('copy-result').textContent = '';
+  $('backup-result').textContent = '';
+  $('import-confirm').hidden = true;
+  const dialog = $('settings');
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+}
+
+const typedSignIn = () => ({
+  firstUsername: $('first-username').value.trim(),
+  firstKey: $('first-key').value.trim(),
+  apiKey: $('api-key').value.trim(),
+});
+
+function onSettingsSubmit(event) {
+  event.preventDefault();
+  const team = cleanTeam($('team').value);
+  const teamChanged = team !== state.settings.team;
+  state.settings = {
+    ...state.settings,
+    ...typedSignIn(),
+    team,
+    eventKey: teamChanged ? 'auto' : state.settings.eventKey,
+  };
+  saveSettings(state.settings);
+  if (teamChanged) state.events = [];
+  $('settings').close();
+  loadAll();
+}
+
+async function copyShareLink() {
+  const base = `${location.origin}${location.pathname}`;
+  const link = buildShareLink(base, { ...state.settings, ...typedSignIn(), team: cleanTeam($('team').value) });
+  const fieldNode = $('share-link');
+  fieldNode.value = link;
+  fieldNode.hidden = false;
+  try {
+    await navigator.clipboard.writeText(link);
+    $('copy-result').textContent = 'Link copied.';
+  } catch {
+    fieldNode.select();
+    $('copy-result').textContent = 'Copy the link above.';
+  }
+}
+
+let pendingImport = null;
+
+async function onImportFile(event) {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  const result = importJson(await file.text());
+  if (result.problem) {
+    $('backup-result').textContent = result.problem;
+    return;
+  }
+  pendingImport = result.data;
+  const { batteries, uses, rounds } = pendingImport;
+  $('import-summary').textContent =
+    `The backup holds ${batteries.length} batteries, ${uses.length} match logs and ${rounds.length} test rounds. Importing replaces every record on this device.`;
+  $('import-confirm').hidden = false;
+  $('backup-result').textContent = '';
+}
+
+function finishImport(replace) {
+  $('import-confirm').hidden = true;
+  if (replace && pendingImport) {
+    state.data = pendingImport;
+    persist();
+    fillEventSelect();
+    render();
+    $('backup-result').textContent = 'Backup imported.';
+  }
+  pendingImport = null;
+}
+
+// ---------- start ----------
+
+function refreshIfLive() {
+  const event = state.event;
+  const today = localDate();
+  const live = event?.start_date && event.start_date <= today && today <= event.end_date;
+  if (document.visibilityState === 'visible' && live && hasSource() && !state.loading) refresh();
+}
+
+function start() {
+  // A set-up link carries settings after the "#". Save them, then clean the address bar.
+  const fromLink = parseHash(location.hash);
+  if (Object.keys(fromLink).length) {
+    state.settings = { ...state.settings, ...fromLink };
+    saveSettings(state.settings);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  // Keep the first-run records, so they are still there after a reload.
+  if (!loadData()) persist();
+
+  $('open-settings').addEventListener('click', openSettings);
+  $('cancel-settings').addEventListener('click', () => $('settings').close());
+  $('settings-form').addEventListener('submit', onSettingsSubmit);
+  $('copy-link').addEventListener('click', copyShareLink);
+  $('export-json').addEventListener('click', () => {
+    download(`battery-bro-backup-${localDate()}.json`, exportJson(state.data), 'application/json');
+    $('backup-result').textContent = 'Backup saved to this device’s downloads.';
+  });
+  $('export-csv').addEventListener('click', () => {
+    download(`battery-bro-${localDate()}.csv`, toCsv(state.data), 'text/csv');
+    $('backup-result').textContent = 'Spreadsheet saved to this device’s downloads.';
+  });
+  $('import-json').addEventListener('click', () => $('import-file').click());
+  $('import-file').addEventListener('change', onImportFile);
+  $('import-replace').addEventListener('click', () => finishImport(true));
+  $('import-cancel').addEventListener('click', () => finishImport(false));
+
+  $('event').addEventListener('change', (event) => {
+    state.settings.eventKey = event.target.value;
+    saveSettings(state.settings);
+    loadAll({ keepEvents: true });
+  });
+  for (const button of $('views').querySelectorAll('button')) {
+    button.addEventListener('click', () => {
+      state.settings.view = button.dataset.view;
+      saveSettings(state.settings);
+      render();
+    });
+  }
+
+  loadAll();
+  setInterval(refreshIfLive, POLL_MS);
+  document.addEventListener('visibilitychange', refreshIfLive);
+}
+
+start();

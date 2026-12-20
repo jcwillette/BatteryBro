@@ -1,0 +1,33 @@
+# Runs the automated tests on every pull request.
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - run: npm test
+
+  # Makes real requests to the FIRST API with the repository's sign-in details,
+  # to confirm they work. Skipped (with a note) when the secrets are not set.
+  first-api:
+    name: Live check of the FIRST API
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - env:
+          FIRST_API_USERNAME: ${{ secrets.FIRST_API_USERNAME }}
+          FIRST_API_KEY: ${{ secrets.FIRST_API_KEY }}
+        run: npm run check:first
