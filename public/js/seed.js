@@ -50,6 +50,7 @@ export function seedData() {
     id: id(short),
     name,
     best: false,
+    rank: null,
     active: true,
     addedAt: EVENT.start_date,
   }));

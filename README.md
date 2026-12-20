@@ -21,7 +21,9 @@ its look and its way of getting match data.
 - **Batteries.** The roster. Add, rename or retire a battery at any time; a
   retired battery keeps its records. Press the star to tag a **best battery**:
   it gets a gold star everywhere and is listed first when choosing a battery
-  for a match. Each battery shows its number of matches and average voltages,
+  for a match. Pick a **rank** to put the batteries in the crew's own order,
+  1 being the first pick: ranked batteries are listed ahead of the rest, in
+  rank order, with their rank beside the name. Each battery shows its number of matches and average voltages,
   for this event or for all events.
 
 Matches are labelled the way the pit writes them: `Q13` for qualification 13,
