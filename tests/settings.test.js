@@ -25,11 +25,16 @@ test('cleanTeam keeps digits and falls back to 5687', () => {
   assert.equal(cleanTeam(undefined), '5687');
 });
 
-test('settings default to team 5687 and automatic event', () => {
+test('settings default to team 5687 and the demo event', () => {
   const settings = loadSettings(fakeStorage());
   assert.deepEqual(settings, { ...DEFAULT_SETTINGS });
   assert.equal(settings.team, '5687');
-  assert.equal(settings.eventKey, 'auto');
+  assert.equal(settings.eventKey, 'demo');
+});
+
+test('a set-up link from a device on Automatic takes the other device off the demo', () => {
+  const link = buildShareLink('https://example.test/', { ...DEFAULT_SETTINGS, eventKey: 'auto' });
+  assert.equal(parseHash(new URL(link).hash).eventKey, 'auto');
 });
 
 test('settings survive a save and load', () => {

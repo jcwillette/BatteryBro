@@ -50,7 +50,8 @@ edited or deleted.
 
 ## Demo event
 
-**Event > Demo: morning of day 1** shows a made-up two-day competition as the
+The page opens on the demo the first time it is used on a device, and stays on
+it until another event is picked. **Event > Demo: morning of day 1** shows a made-up two-day competition as the
 pit sees it first thing on day 1: twelve qualification matches posted and none
 played, one test round at 07:40, and one practice match (`P1`) logged by hand.
 Use it to show the page to someone or to practise logging.
@@ -60,7 +61,8 @@ Use it to show the page to someone or to practise logging.
   numbers (9001 and up) are invented.
 - Anything logged at the demo is saved like any other record, but demo records
   are left out of the "All events" numbers and the spreadsheet export.
-- "Automatic" never picks the demo. Pick another event to leave it.
+- "Automatic" never picks the demo. Pick another event to leave it; the page
+  remembers that choice on the device.
 
 ## Set up
 
@@ -111,7 +113,7 @@ and **Copy set-up link** makes a link that carries them to another device.
 
 ## At an event
 
-- Leave **Event** on "Automatic". The page shows the event 5687 is attending
+- Set **Event** to "Automatic" (a new device starts on the demo). The page shows the event 5687 is attending
   today, otherwise the next one. Pick an earlier event to look back at it.
 - Before a match, press **Log battery** on the "Up next" card, choose the
   battery and type the two voltages. After the match, open the same match and
