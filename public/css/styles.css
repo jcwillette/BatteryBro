@@ -698,7 +698,7 @@ textarea::placeholder {
 .roster .list-head,
 .roster .row {
   align-items: center;
-  grid-template-columns: 44px minmax(0, 1.2fr) 72px 80px 88px 80px minmax(0, 1.1fr);
+  grid-template-columns: 44px 56px minmax(0, 1.2fr) 72px 80px 88px 80px minmax(0, 1.1fr);
 }
 
 .row .name {
@@ -742,6 +742,53 @@ textarea::placeholder {
 
 .best-mark {
   margin-right: 6px;
+}
+
+/* The crew's own order. Beside a name it is a small gold numeral. */
+.rank-mark {
+  color: var(--gold);
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+  min-width: 1ch;
+}
+
+/* The rank picker in a roster row: 44px tall, as narrow as two digits allow */
+.rank-pick {
+  appearance: none;
+  background: var(--bg);
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  height: 44px;
+  margin: -10px 0;
+  padding: 0;
+  text-align: center;
+  text-align-last: center;
+  width: 48px;
+}
+
+.rank-pick.is-unranked {
+  border-color: var(--edge);
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.rank-field {
+  margin: 16px 0;
+}
+
+.rank-field select {
+  display: block;
+  width: 100%;
+}
+
+.rank-field .hint {
+  margin-top: 6px;
 }
 
 /* Test rounds: batteries down the side, one column per round */
@@ -1033,6 +1080,10 @@ dialog th.num {
     box-shadow: -12px 0 0 var(--hover), 12px 0 0 var(--hover);
   }
 
+  .rank-pick:hover {
+    border-color: var(--muted);
+  }
+
   .star-btn:hover {
     background: var(--hover);
   }
@@ -1167,18 +1218,20 @@ dialog th.num {
     text-align: left;
   }
 
-  /* Star and name on one line; the averages beneath; then use and latest reading */
+  /* Star, name and rank on one line; the averages beneath; then use and latest reading */
   .roster .row {
     column-gap: 16px;
     grid-template-areas:
-      "star name name name"
-      "star beak inbot test"
-      "star matches last last";
-    grid-template-columns: 44px auto auto 1fr;
+      "star name name name rank"
+      "star beak inbot test test"
+      "star matches last last last";
+    grid-template-columns: 44px auto auto 1fr auto;
     row-gap: 2px;
   }
 
   .roster .c-star { grid-area: star; align-self: start; }
+  .roster .c-rank { grid-area: rank; align-self: start; justify-self: end; }
+  .roster .rank-pick { margin: -6px 0 0; }
   .roster .c-name { grid-area: name; }
   .roster .c-matches { grid-area: matches; }
   .roster .c-beak { grid-area: beak; }

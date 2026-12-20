@@ -19,9 +19,12 @@ import {
   nameProblem,
   parseClock,
   parseVolts,
+  rankedBatteries,
   saveData,
   saveRound,
   saveUse,
+  setRank,
+  tidyData,
   toCsv,
 } from '../public/js/store.js';
 
@@ -73,6 +76,44 @@ test('best batteries are listed first', () => {
   const data = seedData();
   data.batteries.find((b) => b.name === 'Rarity').best = true;
   assert.deepEqual(activeRoster(data).slice(0, 2).map((b) => b.name), ['Rarity', 'Apple Jack']);
+});
+
+test('ranked batteries are listed first, in rank order', () => {
+  const data = seedData();
+  const id = (name) => data.batteries.find((b) => b.name === name).id;
+  data.batteries.find((b) => b.name === 'Apple Jack').best = true;
+  setRank(data, id('Rarity'), 1);
+  setRank(data, id('Cheese Tax'), 2);
+  assert.deepEqual(activeRoster(data).slice(0, 3).map((b) => b.name), ['Rarity', 'Cheese Tax', 'Apple Jack']);
+});
+
+test('ranking a battery moves the others to make room', () => {
+  const data = seedData();
+  const id = (name) => data.batteries.find((b) => b.name === name).id;
+  const order = () => rankedBatteries(data).map((b) => `${b.rank} ${b.name}`);
+  setRank(data, id('Rarity'), 1);
+  setRank(data, id('Cheese Tax'), 1);
+  setRank(data, id('Green Jewel'), 9);
+  assert.deepEqual(order(), ['1 Cheese Tax', '2 Rarity', '3 Green Jewel']);
+  setRank(data, id('Green Jewel'), 1);
+  assert.deepEqual(order(), ['1 Green Jewel', '2 Cheese Tax', '3 Rarity']);
+  setRank(data, id('Cheese Tax'), null);
+  assert.deepEqual(order(), ['1 Green Jewel', '2 Rarity']);
+  deleteBattery(data, id('Green Jewel'));
+  assert.deepEqual(order(), ['1 Rarity']);
+});
+
+test('ranks survive a save, and a retired battery loses its rank', () => {
+  const data = seedData();
+  const [first, second, third] = data.batteries;
+  setRank(data, first.id, 1);
+  setRank(data, second.id, 2);
+  setRank(data, third.id, 3);
+  assert.deepEqual(importJson(exportJson(data)).data, data);
+  first.active = false;
+  const tidy = tidyData(JSON.parse(JSON.stringify(data)));
+  assert.deepEqual(tidy.batteries.slice(0, 3).map((b) => b.rank), [null, 1, 2]);
+  assert.equal(tidyData({ batteries: [{ id: 'a', name: 'Old' }] }).batteries[0].rank, null);
 });
 
 test('logging a match again replaces the earlier log', () => {

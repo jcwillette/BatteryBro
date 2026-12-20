@@ -3,7 +3,8 @@
 // still there the next time the page is opened on the same device.
 //
 // Shape of the saved data:
-//   batteries: [{ id, name, best, active, addedAt }]
+//   batteries: [{ id, name, best, rank, active, addedAt }]
+// `rank` is the crew's own order, 1 for the first pick, or null when unranked.
 //   uses:      [{ id, eventKey, matchId, label, date, time, batteryId, beak, inBot, outAt, notes }]
 //   rounds:    [{ id, eventKey, date, time, readings: [{ batteryId, volts, notes }] }]
 //   events:    { [eventKey]: { key, name, start_date, end_date } }
@@ -69,10 +70,12 @@ export function tidyData(raw) {
       id: String(b.id),
       name: b.name.trim(),
       best: Boolean(b.best),
+      rank: Number.isInteger(b.rank) && b.rank > 0 ? b.rank : null,
       active: b.active !== false,
       addedAt: text(b.addedAt),
     });
   }
+  tidyRanks(data);
   const known = new Set(data.batteries.map((b) => b.id));
   for (const u of Array.isArray(raw.uses) ? raw.uses : []) {
     if (!u?.id || !u.eventKey || !u.matchId) continue;
@@ -157,7 +160,7 @@ export function nameProblem(data, name, exceptId = null) {
 export function addBattery(data, name, today = '') {
   const problem = nameProblem(data, name);
   if (problem) return { problem };
-  const battery = { id: newId(), name: name.trim(), best: false, active: true, addedAt: today };
+  const battery = { id: newId(), name: name.trim(), best: false, rank: null, active: true, addedAt: today };
   data.batteries.push(battery);
   return { battery };
 }
@@ -178,13 +181,50 @@ export function deleteBattery(data, id) {
   data.uses = data.uses.filter((u) => u.batteryId !== id);
   for (const round of data.rounds) round.readings = round.readings.filter((x) => x.batteryId !== id);
   data.rounds = data.rounds.filter((r) => r.readings.length);
+  tidyRanks(data);
 }
 
-/** Best batteries first, then by name. */
+const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+
+/** Ranked batteries in rank order, then best batteries, then by name. */
 export function sortRoster(batteries) {
   return [...batteries].sort(
-    (a, b) => Number(b.best) - Number(a.best) || a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }),
+    (a, b) =>
+      (a.rank ?? Infinity) - (b.rank ?? Infinity) || Number(b.best) - Number(a.best) || byName(a, b),
   );
+}
+
+// ---------- ranking ----------
+
+/** The ranked batteries, first pick first. Only batteries on the roster hold a rank. */
+export const rankedBatteries = (data) =>
+  data.batteries.filter((b) => b.active && b.rank != null).sort((a, b) => a.rank - b.rank || byName(a, b));
+
+/** Take ranks off retired batteries and close any gaps, so ranks run 1, 2, 3. */
+export function tidyRanks(data) {
+  const ranked = rankedBatteries(data);
+  for (const battery of data.batteries) battery.rank = null;
+  ranked.forEach((battery, index) => {
+    battery.rank = index + 1;
+  });
+}
+
+/**
+ * Put a battery at a rank (1 is the first pick), moving the others down to
+ * make room. A rank of null takes it out of the ranking.
+ */
+export function setRank(data, id, rank) {
+  const battery = findBattery(data, id);
+  if (!battery) return;
+  const others = rankedBatteries(data).filter((b) => b !== battery);
+  battery.rank = null;
+  if (rank != null && battery.active) {
+    const place = Math.min(Math.max(Math.round(rank), 1), others.length + 1);
+    others.splice(place - 1, 0, battery);
+  }
+  others.forEach((b, index) => {
+    b.rank = index + 1;
+  });
 }
 
 export const activeRoster = (data) => sortRoster(data.batteries.filter((b) => b.active));

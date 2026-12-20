@@ -39,12 +39,15 @@ import {
   nameProblem,
   newId,
   offRoster,
+  rankedBatteries,
   parseClock,
   parseVolts,
   rememberEvent,
   saveData,
   saveRound,
   saveUse,
+  setRank,
+  tidyRanks,
   toCsv,
 } from './store.js';
 import * as tba from './tba.js';
@@ -436,12 +439,29 @@ function sectionHead(title, count, ...actions) {
   );
 }
 
-/** A battery's name, with the star in front when it is tagged best. */
+/**
+ * The rank picker for one battery: unranked, or a place from 1 to the number
+ * of ranked batteries. Picking a place moves the others to make room.
+ */
+function rankSelect(battery, attrs, unrankedLabel) {
+  const places = rankedBatteries(state.data).length + (battery.rank == null ? 1 : 0);
+  const option = (value, label) =>
+    el('option', { value, selected: String(battery.rank ?? '') === value }, label);
+  return el(
+    'select',
+    attrs,
+    option('', unrankedLabel),
+    Array.from({ length: places }, (_, index) => option(String(index + 1), String(index + 1))),
+  );
+}
+
+/** A battery's name, with its rank and the star in front when it is tagged best. */
 function batteryName(battery) {
   if (!battery) return el('span', { class: 'faint' }, 'Not logged');
   return el(
     'span',
     { class: 'name' },
+    battery.rank != null && el('span', { class: 'rank-mark' }, el('span', { class: 'visually-hidden' }, 'Rank '), String(battery.rank)),
     battery.best && el('span', { class: 'best-mark' }, star(true), el('span', { class: 'visually-hidden' }, 'Best battery: ')),
     battery.name,
     !battery.active && el('span', { class: 'muted' }, ' (off roster)'),
@@ -694,7 +714,7 @@ function rosterRow(battery, scopeKey) {
     {
       class: 'row is-tappable',
       onclick: (event) => {
-        if (!event.target.closest('button')) open();
+        if (!event.target.closest('button, select')) open();
       },
     },
     el(
@@ -717,6 +737,25 @@ function rosterRow(battery, scopeKey) {
         star(battery.best),
       ),
     ),
+    el(
+      'span',
+      { class: 'c-rank' },
+      battery.active &&
+        rankSelect(
+          battery,
+          {
+            class: battery.rank == null ? 'rank-pick is-unranked' : 'rank-pick',
+            'aria-label': `Rank: ${battery.name}`,
+            title: 'Rank this battery',
+            onchange: (event) => {
+              setRank(state.data, battery.id, event.target.value ? Number(event.target.value) : null);
+              persist();
+              render({ force: true });
+            },
+          },
+          '–',
+        ),
+    ),
     el('span', { class: 'c-name clip' }, el('button', { type: 'button', class: 'link-btn', onclick: open }, battery.name)),
     cell('c-matches num', 'Matches', String(stats.matches)),
     cell('c-beak num', 'Beak', volts(stats.avgBeak)),
@@ -734,6 +773,7 @@ function rosterList(batteries, scopeKey) {
       'div',
       { class: 'list-head' },
       el('span', {}, el('span', { class: 'visually-hidden' }, 'Best')),
+      el('span', {}, 'Rank'),
       el('span', {}, 'Battery'),
       el('span', { class: 'num' }, 'Matches'),
       el('span', { class: 'num' }, 'Avg beak'),
@@ -809,7 +849,7 @@ function batteriesView() {
   if (roster.length) {
     parts.push(rosterList(roster, scopeKey));
     parts.push(
-      el('p', { class: 'hint', style: 'margin-top: 12px' }, 'Press the star to tag a best battery. Averages are in volts. Press a name to rename it, take it off the roster or see it event by event.'),
+      el('p', { class: 'hint', style: 'margin-top: 12px' }, 'Press the star to tag a best battery. Pick a rank to put the batteries in order, 1 being the first pick; ranked batteries are listed first. Averages are in volts. Press a name to rename it, take it off the roster or see it event by event.'),
     );
   } else {
     parts.push(el('p', { class: 'hint' }, 'No batteries on the roster. Add the first one above.'));
@@ -1134,6 +1174,7 @@ function openBatteryDialog(battery) {
   const name = field('battery-name', 'Name', { value: battery.name, maxlength: '40' });
   const best = el('input', { type: 'checkbox', id: 'battery-best', checked: battery.best });
   const active = el('input', { type: 'checkbox', id: 'battery-active', checked: battery.active });
+  const rank = battery.active ? rankSelect(battery, { id: 'battery-rank', class: 'field' }, 'Not ranked') : null;
   const history = batteryByEvent(countedData(), battery.id);
   const records = historyCount(state.data, battery.id);
 
@@ -1143,7 +1184,15 @@ function openBatteryDialog(battery) {
     wide: true,
     body: [
       name.block,
-      el('label', { class: 'check', for: 'battery-best', style: 'margin-top: 12px' }, best, el('span', {}, 'Best battery', el('span', { class: 'muted' }, ' · shown with a gold star and listed first'))),
+      el('label', { class: 'check', for: 'battery-best', style: 'margin-top: 12px' }, best, el('span', {}, 'Best battery', el('span', { class: 'muted' }, ' · shown with a gold star'))),
+      rank &&
+        el(
+          'div',
+          { class: 'rank-field' },
+          el('label', { for: 'battery-rank' }, 'Rank'),
+          rank,
+          el('p', { class: 'hint' }, '1 is the first pick. The other batteries move to make room.'),
+        ),
       el('label', { class: 'check', for: 'battery-active', style: 'margin-top: 0' }, active, el('span', {}, 'On the roster', el('span', { class: 'muted' }, ' · untick to retire it and keep its records'))),
       el(
         'div',
@@ -1180,6 +1229,8 @@ function openBatteryDialog(battery) {
       battery.name = name.input.value.trim();
       battery.best = best.checked;
       battery.active = active.checked;
+      if (rank) setRank(state.data, battery.id, rank.value ? Number(rank.value) : null);
+      tidyRanks(state.data);
       return true;
     },
     onDelete: () => deleteBattery(state.data, battery.id),
