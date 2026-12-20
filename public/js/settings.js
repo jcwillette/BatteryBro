@@ -9,7 +9,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   firstKey: '',
   apiKey: '', // The Blue Alliance key (backup data source)
   team: DEFAULT_TEAM,
-  eventKey: 'auto', // 'auto' or an event key such as '2027mepin'
+  // 'demo' (the demo event, shown until another is picked), 'auto', or an
+  // event key such as '2027mepin'
+  eventKey: 'demo',
   view: 'matches', // 'matches' | 'tests' | 'batteries'
   scope: 'event', // battery statistics: 'event' | 'all'
 });
@@ -71,7 +73,7 @@ export function parseHash(hash) {
   if (key) out.apiKey = key;
   if (params.get('team')) out.team = cleanTeam(params.get('team'));
   const event = params.get('event')?.trim().toLowerCase();
-  if (event && /^(auto|\d{4}[a-z0-9]+)$/.test(event)) out.eventKey = event;
+  if (event && /^(auto|demo|\d{4}[a-z0-9]+)$/.test(event)) out.eventKey = event;
   return out;
 }
 
@@ -84,7 +86,7 @@ export function buildShareLink(baseUrl, settings) {
   }
   if (settings.apiKey) params.set('key', settings.apiKey);
   if (settings.team !== DEFAULT_TEAM) params.set('team', settings.team);
-  if (settings.eventKey !== 'auto') params.set('event', settings.eventKey);
+  if (settings.eventKey !== DEFAULT_SETTINGS.eventKey) params.set('event', settings.eventKey);
   const hash = params.toString();
   return hash ? `${baseUrl}#${hash}` : baseUrl;
 }

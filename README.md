@@ -48,6 +48,22 @@ A new device starts with the roster and records from the paper tracker kept at
 Girls Behind the Glass (8 November 2026). They are ordinary records and can be
 edited or deleted.
 
+## Demo event
+
+The page opens on the demo the first time it is used on a device, and stays on
+it until another event is picked. **Event > Demo: morning of day 1** shows a made-up two-day competition as the
+pit sees it first thing on day 1: twelve qualification matches posted and none
+played, one test round at 07:40, and one practice match (`P1`) logged by hand.
+Use it to show the page to someone or to practise logging.
+
+- It always happens today, so it reads the same whenever it is opened.
+- The schedule is made on the device. Nothing is fetched, and the other team
+  numbers (9001 and up) are invented.
+- Anything logged at the demo is saved like any other record, but demo records
+  are left out of the "All events" numbers and the spreadsheet export.
+- "Automatic" never picks the demo. Pick another event to leave it; the page
+  remembers that choice on the device.
+
 ## Set up
 
 ### 1. Get the sign-in details (once, free)
@@ -97,7 +113,7 @@ and **Copy set-up link** makes a link that carries them to another device.
 
 ## At an event
 
-- Leave **Event** on "Automatic". The page shows the event 5687 is attending
+- Set **Event** to "Automatic" (a new device starts on the demo). The page shows the event 5687 is attending
   today, otherwise the next one. Pick an earlier event to look back at it.
 - Before a match, press **Log battery** on the "Up next" card, choose the
   battery and type the two voltages. After the match, open the same match and
@@ -144,6 +160,7 @@ the repository secrets.
 | `public/index.html`, `public/css/` | The page and its styling |
 | `public/js/store.js` | The battery records: roster, match logs, test rounds, statistics, backup |
 | `public/js/seed.js` | The records a new device starts with |
+| `public/js/demo.js` | The demo event: its schedule and starting records |
 | `public/js/matches.js` | Picks out the team's matches and labels them |
 | `public/js/events.js` | Chooses which event to show |
 | `public/js/first.js` | Fetches data from FIRST and converts it to TBA's shape |
