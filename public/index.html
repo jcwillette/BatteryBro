@@ -48,8 +48,8 @@
           <a href="https://frc-events.firstinspires.org/" target="_blank" rel="noopener">FIRST</a>,
           with
           <a href="https://www.thebluealliance.com/" target="_blank" rel="noopener">The Blue Alliance</a>
-          as the backup. Battery records are saved in this browser on this device. Use Settings to
-          export a backup.
+          as the backup. <span id="footer-records">Battery records are saved in this browser on
+          this device.</span> Use Settings to export a backup.
         </p>
       </footer>
     </div>
@@ -98,7 +98,7 @@
 
         <div class="dialog-section">
           <h3>Backup</h3>
-          <p class="hint">
+          <p class="hint" id="backup-hint">
             Battery records live in this browser on this device. Export a backup after each
             event, and import it to move the records to another device.
           </p>
@@ -118,7 +118,7 @@
           <h3>Set up another device</h3>
           <p class="hint">
             This link carries your sign-in details, so the match schedule works on another device
-            straight away. It does not carry battery records. Share it only with your team.
+            straight away. It does not carry battery records; those are shared by the page itself when sharing is set up. Share it only with your team.
           </p>
           <button type="button" class="btn" id="copy-link">Copy set-up link</button>
           <input id="share-link" type="text" readonly hidden aria-label="Set-up link">

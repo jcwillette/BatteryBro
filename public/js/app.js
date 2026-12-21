@@ -2,6 +2,8 @@
 // Tests, Batteries) and the dialogs that log to them. The records themselves
 // are handled in store.js.
 
+import { createCloud } from './cloud.js';
+import { CLOUD_URL } from './cloud-config.js';
 import { BUILT_IN_API_KEY, BUILT_IN_FIRST_KEY, BUILT_IN_FIRST_USERNAME } from './config.js';
 import { DEMO_KEY, demoEvent, demoMatches, isDemo, syncDemo, withoutDemo } from './demo.js';
 import { localDate, pickEvent, sortEvents } from './events.js';
@@ -50,6 +52,7 @@ import {
   tidyRanks,
   toCsv,
 } from './store.js';
+import { addBackup, createSync } from './sync.js';
 import * as tba from './tba.js';
 
 const POLL_MS = 60_000; // Only while the event on screen is running today.
@@ -173,8 +176,55 @@ function matchWhen(match) {
 
 const volts = (value) => (value == null ? '' : formatVolts(value));
 
+// ---------- saving, and sharing between devices ----------
+
+// With a cloud address set (cloud-config.js), the records are shared between
+// every device that opens the page. Without one they stay on this device.
+const sync = CLOUD_URL
+  ? createSync({
+      cloud: createCloud(CLOUD_URL),
+      storage: localStorage,
+      seed: seedData(),
+      onRemote: takeInShared,
+      onStatus: () => renderStatus(),
+    })
+  : null;
+
+/** Save the records on this device and, when sharing is on, send the changes. */
 function persist() {
+  if (sync) state.data = sync.commit(state.data);
   state.saveFailed = !saveData(state.data);
+}
+
+const isTyping = () =>
+  Boolean(document.querySelector('dialog[open]')) ||
+  ($('app').contains(document.activeElement) && document.activeElement.matches('input, select, textarea'));
+
+let sharedWaiting = false;
+
+/**
+ * Another device changed the records. Show the change, but not while
+ * something is being typed here: it is shown as soon as that is finished.
+ */
+function takeInShared() {
+  sharedWaiting = true;
+  if (isTyping()) return;
+  sharedWaiting = false;
+  persist();
+  fillEventSelect();
+  render();
+}
+
+/** One line on where the records are, for the status line. */
+function recordsNote() {
+  if (!sync) return 'Records are saved on this device.';
+  const { waiting, connected } = sync.status();
+  if (!waiting && connected) return 'Records are shared with the crew’s other devices.';
+  if (!waiting) return 'Records are saved on this device. Connecting to the shared records…';
+  const changes = waiting === 1 ? '1 change' : `${waiting} changes`;
+  return connected
+    ? `Sharing ${changes} with the crew’s other devices…`
+    : `No connection to the shared records. ${changes} saved on this device will be shared when it returns.`;
 }
 
 function download(filename, text, type) {
@@ -382,7 +432,7 @@ function renderStatus() {
   if (state.saveFailed) {
     status.textContent = problem;
   } else if (isDemo(state.event)) {
-    status.textContent = 'Demo event · an example schedule and example records, for practice. Pick another event to leave it.';
+    status.textContent = 'Demo event · an example schedule and example records, for practice. Demo records stay on this device. Pick another event to leave it.';
   } else if (state.error) {
     const saved = state.updatedAt && state.matches.length
       ? ` Showing the schedule saved at ${clock(state.updatedAt)}.`
@@ -395,10 +445,11 @@ function renderStatus() {
     const backup = state.firstError ? ` (backup in use. ${state.firstError})` : '';
     status.textContent = `Schedule${from} · updated ${clock(state.updatedAt)}${backup}`;
   } else if (!hasSource()) {
-    status.textContent = 'Records are saved on this device. No match schedule is connected.';
+    status.textContent = 'No match schedule is connected.';
   } else {
-    status.textContent = 'Records are saved on this device.';
+    status.textContent = '';
   }
+  if (!state.saveFailed) status.append(el('span', { class: 'records-note' }, recordsNote()));
 }
 
 function fillEventSelect() {
@@ -1309,7 +1360,12 @@ async function onImportFile(event) {
   pendingImport = result.data;
   const { batteries, uses, rounds } = pendingImport;
   $('import-summary').textContent =
-    `The backup holds ${batteries.length} batteries, ${uses.length} match logs and ${rounds.length} test rounds. Importing replaces every record on this device.`;
+    `The backup holds ${batteries.length} batteries, ${uses.length} match logs and ${rounds.length} test rounds. ${
+      sync
+        ? 'Importing adds them to the shared records on every device. Where a record is in both, the backup’s version is used. Nothing is deleted.'
+        : 'Importing replaces every record on this device.'
+    }`;
+  $('import-replace').textContent = sync ? 'Add the backup’s records' : 'Replace the records';
   $('import-confirm').hidden = false;
   $('backup-result').textContent = '';
 }
@@ -1317,7 +1373,7 @@ async function onImportFile(event) {
 function finishImport(replace) {
   $('import-confirm').hidden = true;
   if (replace && pendingImport) {
-    state.data = pendingImport;
+    state.data = sync ? addBackup(state.data, pendingImport) : pendingImport;
     syncDemo(state.data, localDate());
     persist();
     fillEventSelect();
@@ -1349,7 +1405,8 @@ function start() {
     history.replaceState(null, '', location.pathname + location.search);
   }
   // Keep the first-run records, so they are still there after a reload.
-  if (syncDemo(state.data, localDate()) || !loadData()) persist();
+  // With sharing on, this also notes anything not yet sent.
+  if (syncDemo(state.data, localDate()) || !loadData() || sync) persist();
 
   $('open-settings').addEventListener('click', openSettings);
   $('cancel-settings').addEventListener('click', () => $('settings').close());
@@ -1379,6 +1436,22 @@ function start() {
       saveSettings(state.settings);
       render();
     });
+  }
+
+  if (sync) {
+    $('backup-hint').textContent =
+      'Battery records are shared between every device that opens this page, and each device keeps its own copy. A backup is an extra copy in a file.';
+    $('footer-records').textContent = 'Battery records are shared between the crew’s devices.';
+    // Show what other devices changed once nothing is being typed here.
+    const showWaiting = () => setTimeout(() => sharedWaiting && takeInShared(), 0);
+    $('sheet').addEventListener('close', showWaiting);
+    $('settings').addEventListener('close', showWaiting);
+    $('app').addEventListener('focusout', showWaiting);
+    // Listen only while the page is on screen; catch up when it comes back.
+    const follow = () => (document.visibilityState === 'visible' ? sync.connect() : sync.disconnect());
+    document.addEventListener('visibilitychange', follow);
+    window.addEventListener('online', () => sync.retry());
+    follow();
   }
 
   loadAll();

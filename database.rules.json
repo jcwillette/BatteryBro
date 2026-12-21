@@ -1,0 +1,16 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "v1": {
+      ".read": true,
+      "$kind": {
+        ".validate": "$kind === 'batteries' || $kind === 'uses' || $kind === 'rounds' || $kind === 'events'",
+        "$key": {
+          ".write": "newData.exists() && (!data.exists() || newData.child('t').val() >= data.child('t').val())",
+          ".validate": "newData.child('t').isNumber() && $key.length <= 300"
+        }
+      }
+    }
+  }
+}

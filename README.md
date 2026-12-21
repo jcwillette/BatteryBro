@@ -31,13 +31,21 @@ Matches are labelled the way the pit writes them: `Q13` for qualification 13,
 
 ## Where the data lives
 
-- **Battery records** are saved in the browser's own storage
-  ([localStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage))
-  on the device that entered them. They are still there after the page or the
-  device is closed. They are **not** shared between devices: use one pit device
-  for logging, and **Settings > Export backup** after each event. **Import
-  backup** loads that file on another device. **Export spreadsheet** saves
-  everything as a `.csv` file for Excel or Google Sheets.
+- **Battery records** are shared between every device that opens the page.
+  Log a battery on the pit phone and it shows on the laptop a moment later,
+  with nothing to set up or sign in to on either. The shared copy is kept in a
+  [Firebase Realtime Database](https://firebase.google.com/docs/database)
+  (Google's cloud database, on its no-cost plan).
+- Each device also keeps its own full copy in the browser's storage
+  ([localStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage)),
+  so the page keeps working when the venue internet drops. Changes made
+  offline are sent when the connection returns. The line under the header
+  says whether everything has been shared.
+- When two devices change the same record, the later change wins. Other
+  records are not affected.
+- **Settings > Export backup** saves an extra copy as a file, **Import backup**
+  adds a backup's records to the shared records, and **Export spreadsheet**
+  saves everything as a `.csv` file for Excel or Google Sheets.
 - **Match schedules** come from FIRST's official
   [FRC Events API](https://frc-api-docs.firstinspires.org/). If FIRST cannot be
   reached or rejects the sign-in, the page asks
@@ -61,8 +69,9 @@ Use it to show the page to someone or to practise logging.
 - It always happens today, so it reads the same whenever it is opened.
 - The schedule is made on the device. Nothing is fetched, and the other team
   numbers (9001 and up) are invented.
-- Anything logged at the demo is saved like any other record, but demo records
-  are left out of the "All events" numbers and the spreadsheet export.
+- Anything logged at the demo is saved on the device only. Demo records are
+  not shared with other devices, and are left out of the "All events" numbers
+  and the spreadsheet export.
 - "Automatic" never picks the demo. Pick another event to leave it; the page
   remembers that choice on the device.
 
@@ -125,8 +134,15 @@ and **Copy set-up link** makes a link that carries them to another device.
 
 ## Limits
 
-- Records stay on the device that entered them (see above). Clearing the
-  browser's site data deletes them, so export a backup after each event.
+- The shared records need no sign-in, so anyone who has the page can change
+  them, the same as anyone who could pick up the pit's paper tracker. The
+  database only accepts Battery Bro records and never a change older than
+  the one it holds (`database.rules.json`).
+- "Later" is judged by each device's own clock. A device whose clock is set
+  wrong by hours can win or lose against another device's change to the same
+  record when it should not.
+- A device that has never opened the page with internet starts from the
+  first-run records and catches up the first time it connects.
 - The next match is the first one without a posted result, so it can lag the
   field by a few minutes.
 - FIRST gives match times as the clock time at the venue. The page converts
@@ -161,6 +177,10 @@ the repository secrets.
 |---|---|
 | `public/index.html`, `public/css/` | The page and its styling |
 | `public/js/store.js` | The battery records: roster, match logs, test rounds, statistics, backup |
+| `public/js/sync.js` | Shares the records between devices: what changed, which change is newer |
+| `public/js/cloud.js` | Talks to the cloud database over the web |
+| `public/js/cloud-config.js` | The cloud database's web address |
+| `database.rules.json` | The cloud database's access rules, as published in the Firebase console |
 | `public/js/seed.js` | The records a new device starts with |
 | `public/js/demo.js` | The demo event: its schedule and starting records |
 | `public/js/matches.js` | Picks out the team's matches and labels them |
@@ -176,6 +196,22 @@ the repository secrets.
 
 To use the page for another team, change the team number in **Settings**, or
 change `DEFAULT_TEAM` in `public/js/settings.js`.
+
+### The shared records
+
+The database is the project `battery-bro` in the
+[Firebase console](https://console.firebase.google.com/project/battery-bro/database),
+under the repository owner's Google account. The page uses its
+[REST interface](https://firebase.google.com/docs/reference/rest/database),
+so no Firebase software is loaded. Records are stored under `/v1`, one entry
+per battery, match log, test round and event; the shape is described at the
+top of `public/js/sync.js`.
+
+To use a different database (for example for another team): create a Firebase
+project, add a Realtime Database, paste `database.rules.json` into its
+**Rules** tab and publish, then put its address in
+`public/js/cloud-config.js`. With that address left empty, the page keeps the
+records on each device only.
 
 ### Contributing
 
