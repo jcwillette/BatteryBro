@@ -170,6 +170,11 @@ h1 {
   padding-bottom: 12px;
 }
 
+/* Where the records are: its own line under the schedule's status */
+.records-note {
+  display: block;
+}
+
 .status.is-problem {
   color: var(--alert);
   font-weight: 700;
