@@ -8,7 +8,7 @@
 //   uses:      [{ id, eventKey, matchId, label, date, time, batteryId, beak, inBot, outAt, notes }]
 //   rounds:    [{ id, eventKey, date, time, readings: [{ batteryId, volts, notes }] }]
 //   events:    { [eventKey]: { key, name, start_date, end_date } }
-// Voltages are numbers or null. Dates are "YYYY-MM-DD" and times 24-hour "HH:MM".
+// Voltages are numbers or null. Dates are "YYYY-MM-DD". Times are saved as 24-hour "HH:MM" and shown as 12-hour.
 
 const STORAGE_KEY = 'battery-bro.data';
 export const DATA_VERSION = 1;
@@ -38,15 +38,38 @@ export function parseVolts(text) {
   return value > 0 && value <= 20 ? value : NaN;
 }
 
-/** A typed 24-hour time: "9:17", "09:17" or "0917" -> "09:17". Null when empty, NaN when wrong. */
+/**
+ * A typed time -> the saved 24-hour form "HH:MM". Null when empty, NaN when wrong.
+ * Reads 12-hour times ("2:05 PM", "2:05p", "205pm", "2pm") and 24-hour ones
+ * ("14:05", "1405"). With no AM or PM, 1:00 to 6:59 is taken as the afternoon,
+ * since no pit is open at night; type "AM" or a leading zero ("02:05") to mean the night.
+ */
 export function parseClock(text) {
-  const trimmed = String(text ?? '').trim();
+  const trimmed = String(text ?? '').trim().toLowerCase();
   if (!trimmed) return null;
-  const found = /^(\d{1,2})[:.]?(\d{2})$/.exec(trimmed);
-  if (!found) return NaN;
-  const [hour, minute] = [Number(found[1]), Number(found[2])];
-  if (hour > 23 || minute > 59) return NaN;
+  const found = /^(\d{1,2})(?:[:.]?(\d{2}))?\s*(am?|pm?|a\.m\.|p\.m\.)?$/.exec(trimmed);
+  if (!found || (!found[2] && !found[3])) return NaN;
+  let hour = Number(found[1]);
+  const minute = Number(found[2] ?? 0);
+  const half = found[3]?.[0];
+  if (minute > 59) return NaN;
+  if (half) {
+    if (hour < 1 || hour > 12) return NaN;
+    hour = (hour % 12) + (half === 'p' ? 12 : 0);
+  } else if (hour > 23) {
+    return NaN;
+  } else if (found[1].length === 1 && hour >= 1 && hour <= 6) {
+    hour += 12;
+  }
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+/** A saved time as shown on screen: "14:05" -> "2:05 PM". Anything else is returned as it is. */
+export function formatClock(time) {
+  const found = /^(\d\d):(\d\d)$/.exec(time ?? '');
+  if (!found) return time ?? '';
+  const hour = Number(found[1]);
+  return `${hour % 12 || 12}:${found[2]} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
 /** 13.3 -> "13.3", 12.96 -> "12.96", 14 -> "14.0". */

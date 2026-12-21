@@ -87,16 +87,32 @@ test('safeKey keeps plain text and encodes the rest', () => {
   assert.doesNotMatch(safeKey('a.b$c#d[e]f/g'), /[.$#[\]/]/);
 });
 
-test('flatten and unflatten give the same data back, without the demo', () => {
+test('flatten and unflatten give the same data back', () => {
   const data = seedData();
   syncDemo(data, '2027-03-01');
   const flat = flatten(data);
-  assert.ok(Object.keys(flat).every((path) => !path.includes(DEMO_KEY)));
-  assert.equal(Object.keys(flat).length, 6 + 10 + 4 + 1);
-  const back = unflatten(flat, data);
-  assert.deepEqual(flatten(back), flat);
-  assert.ok(back.events[DEMO_KEY]);
-  assert.ok(back.rounds.some((r) => r.eventKey === DEMO_KEY));
+  assert.equal(Object.keys(flat).length, 6 + 10 + 4 + 1 + 2); // the demo adds a round and a match
+  assert.equal(flat[`events/${DEMO_KEY}`], undefined);
+  assert.deepEqual(flatten(unflatten(flat, data)), flat);
+  assert.deepEqual(unflatten(flat, data).events, data.events);
+});
+
+test('demo records are shared by day of the demo, not by date', () => {
+  const data = seedData();
+  syncDemo(data, '2027-03-01');
+  saveUse(data, { eventKey: DEMO_KEY, matchId: 'qm62', label: 'Q62', date: '2027-03-02', time: '09:10', batteryId: 'seed-gj' });
+  const flat = flatten(data);
+  assert.equal(flat['rounds/demo-round-0740'].date, 'D+0');
+  assert.equal(flat[`uses/${safeKey('demo|qm62')}`].date, 'D+1');
+  assert.equal(data.rounds.find((r) => r.id === 'demo-round-0740').date, '2027-03-01'); // the data itself is untouched
+
+  // On a device where the demo starts on another day, the records land on its days.
+  const other = seedData();
+  syncDemo(other, '2027-04-10');
+  const there = unflatten(flat, other);
+  assert.equal(there.rounds.find((r) => r.id === 'demo-round-0740').date, '2027-04-10');
+  assert.equal(findUse(there, DEMO_KEY, 'qm62').date, '2027-04-11');
+  assert.equal(there.events[DEMO_KEY].start_date, '2027-04-10');
 });
 
 test('cleanRecord fills in what the cloud dropped and rejects the wrong address', () => {
@@ -305,18 +321,31 @@ test('records made before sharing was switched on are kept', async () => {
   }
 });
 
-test('the demo event is not shared', async () => {
+test('the demo event is shared too', async () => {
   const cloud = fakeCloud();
-  const a = device(cloud);
-  const b = device(cloud);
-  syncDemo(a.data, '2027-03-01');
+  const start = () => {
+    const data = seedData();
+    syncDemo(data, '2027-03-01');
+    return data;
+  };
+  const a = device(cloud, { data: start() });
+  const b = device(cloud, { data: start() });
+  await settle();
+  const pushes = cloud.pushes;
   saveUse(a.data, { eventKey: DEMO_KEY, matchId: 'qm4', label: 'Q4', date: '2027-03-01', time: '09:24', batteryId: 'seed-gj', beak: 13 });
   a.save();
   await settle();
-  assert.ok(findUse(a.data, DEMO_KEY, 'qm4'));
-  assert.ok(a.data.events[DEMO_KEY]);
-  assert.equal(findUse(b.data, DEMO_KEY, 'qm4'), null);
-  assert.ok(Object.keys(cloud.records).every((path) => !path.includes(DEMO_KEY)));
+  assert.deepEqual(findUse(b.data, DEMO_KEY, 'qm4'), findUse(a.data, DEMO_KEY, 'qm4'));
+  assert.equal(cloud.pushes, pushes + 1);
+
+  // The next day, both devices move the demo to the new day; nothing needs sending.
+  for (const d of [a, b]) {
+    syncDemo(d.data, '2027-03-02');
+    d.save();
+  }
+  await settle();
+  assert.equal(cloud.pushes, pushes + 1);
+  assert.equal(findUse(b.data, DEMO_KEY, 'qm4').date, '2027-03-02');
 });
 
 test('if the cloud copy is emptied, the devices fill it again', async () => {

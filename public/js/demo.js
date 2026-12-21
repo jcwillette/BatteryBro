@@ -28,7 +28,7 @@ export function addDays(day, count) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-const daysBetween = (from, to) => Math.round((toDate(to) - toDate(from)) / 86_400_000);
+export const daysBetween = (from, to) => Math.round((toDate(to) - toDate(from)) / 86_400_000);
 
 /** The demo event, with today as its first day. */
 export function demoEvent(today) {

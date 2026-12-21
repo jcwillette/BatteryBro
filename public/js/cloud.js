@@ -6,6 +6,9 @@
 // top of sync.js.
 
 const RECONNECT_MS = 15_000;
+// The database sends something at least every 30 seconds. Longer silence
+// means the feed has stalled, which some networks cause without closing it.
+const QUIET_MS = 75_000;
 
 export function createCloud(url, { fetch = globalThis.fetch, EventSource = globalThis.EventSource, timers = globalThis } = {}) {
   const endpoint = `${String(url).trim().replace(/\/+$/, '')}/v1.json`;
@@ -37,17 +40,35 @@ export function createCloud(url, { fetch = globalThis.fetch, EventSource = globa
     /**
      * Follow changes as they happen. `onFeed(kind, message)` gets each
      * 'put' or 'patch' message; `onUp(true|false)` says whether the feed is
-     * connected. Returns a function that stops listening.
+     * connected. `onQuiet()` is called when the feed has stalled and is being
+     * restarted. Returns a function that stops listening.
      */
-    listen(onFeed, onUp) {
+    listen(onFeed, onUp, onQuiet = () => {}) {
       let source = null;
       let timer = null;
       let stopped = false;
+      let heardAt = Date.now();
+      const heard = () => {
+        heardAt = Date.now();
+      };
+      const watch = timers.setInterval(() => {
+        if (Date.now() - heardAt < QUIET_MS) return;
+        heard();
+        onUp(false);
+        onQuiet();
+        timers.clearTimeout(timer);
+        source?.close();
+        open();
+      }, QUIET_MS / 3);
 
       const open = () => {
         if (stopped || !EventSource) return;
         source = new EventSource(endpoint);
-        source.onopen = () => onUp(true);
+        source.onopen = () => {
+          heard();
+          onUp(true);
+        };
+        source.addEventListener('keep-alive', heard);
         source.onerror = () => {
           onUp(false);
           // The browser reconnects by itself unless it gave up (state 2).
@@ -61,6 +82,7 @@ export function createCloud(url, { fetch = globalThis.fetch, EventSource = globa
             } catch {
               return;
             }
+            heard();
             onUp(true);
             onFeed(kind, message);
           });
@@ -83,6 +105,7 @@ export function createCloud(url, { fetch = globalThis.fetch, EventSource = globa
       open();
       return () => {
         stopped = true;
+        timers.clearInterval(watch);
         timers.clearTimeout(timer);
         source?.close();
       };
