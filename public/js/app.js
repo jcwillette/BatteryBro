@@ -34,6 +34,7 @@ import {
   exportJson,
   findBattery,
   findUse,
+  formatClock,
   formatVolts,
   historyCount,
   importJson,
@@ -140,6 +141,9 @@ function clock(date, withSeconds = false) {
 
 const nowClock = () => clock(new Date());
 
+/** A moment as shown on screen, in 12-hour time. */
+const shownClock = (date) => formatClock(clock(date));
+
 /** "2026-11-08" -> "Sun 8 Nov" (with the year when it is not this year). */
 function shortDate(text, { weekday = false } = {}) {
   const found = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text ?? '');
@@ -161,13 +165,14 @@ const multiDay = () => Boolean(state.event?.start_date) && state.event.start_dat
 /** A record's time, with the weekday at events longer than a day, or the date when it is not an event day. */
 function recordTime(record) {
   if (!record.time) return '';
+  const time = formatClock(record.time);
   const { start_date: start, end_date: end } = state.event ?? {};
-  if (!record.date || !start) return record.time;
-  if (record.date < start || record.date > end) return `${shortDate(record.date)} ${record.time}`;
-  return multiDay() ? `${weekdayOf(record.date)} ${record.time}` : record.time;
+  if (!record.date || !start) return time;
+  if (record.date < start || record.date > end) return `${shortDate(record.date)} ${time}`;
+  return multiDay() ? `${weekdayOf(record.date)} ${time}` : time;
 }
 
-/** The date and 24-hour time of a scheduled match, on this device's clock. */
+/** The date and time (saved 24-hour form) of a scheduled match, on this device's clock. */
 function matchWhen(match) {
   if (!match?.time) return { date: '', time: '' };
   const date = new Date(match.time * 1000);
@@ -196,9 +201,13 @@ function persist() {
   state.saveFailed = !saveData(state.data);
 }
 
+// Only a dialog or a half-typed box holds things up. An empty box that still
+// has the cursor in it (the "new battery" box after adding one) does not.
 const isTyping = () =>
   Boolean(document.querySelector('dialog[open]')) ||
-  ($('app').contains(document.activeElement) && document.activeElement.matches('input, select, textarea'));
+  ($('app').contains(document.activeElement) &&
+    document.activeElement.matches('input:not([type=checkbox], [type=radio]), textarea') &&
+    document.activeElement.value !== '');
 
 let sharedWaiting = false;
 
@@ -432,10 +441,10 @@ function renderStatus() {
   if (state.saveFailed) {
     status.textContent = problem;
   } else if (isDemo(state.event)) {
-    status.textContent = 'Demo event · an example schedule and example records, for practice. Demo records stay on this device. Pick another event to leave it.';
+    status.textContent = 'Demo event · an example schedule and example records, for practice. Pick another event to leave it.';
   } else if (state.error) {
     const saved = state.updatedAt && state.matches.length
-      ? ` Showing the schedule saved at ${clock(state.updatedAt)}.`
+      ? ` Showing the schedule saved at ${shownClock(state.updatedAt)}.`
       : '';
     status.textContent = `${state.error}${saved}`;
   } else if (state.loading && !state.updatedAt) {
@@ -443,7 +452,7 @@ function renderStatus() {
   } else if (state.updatedAt) {
     const from = state.source ? ` from ${SOURCE_NAMES[state.source]}` : '';
     const backup = state.firstError ? ` (backup in use. ${state.firstError})` : '';
-    status.textContent = `Schedule${from} · updated ${clock(state.updatedAt)}${backup}`;
+    status.textContent = `Schedule${from} · updated ${shownClock(state.updatedAt)}${backup}`;
   } else if (!hasSource()) {
     status.textContent = 'No match schedule is connected.';
   } else {
@@ -601,7 +610,7 @@ function logRow(row, isNext) {
     el('span', { class: 'c-battery clip' }, use ? batteryName(battery) : el('span', { class: 'faint' }, match?.played ? 'Not logged' : 'Upcoming')),
     cell('c-beak num', 'Beak', volts(use?.beak)),
     cell('c-inbot num', 'In bot', volts(use?.inBot)),
-    cell('c-out num', 'Out', use?.outAt ?? ''),
+    cell('c-out num', 'Out', formatClock(use?.outAt ?? '')),
     el('span', { class: 'c-notes clip' }, use?.notes ?? ''),
   );
 }
@@ -724,7 +733,7 @@ function testsView() {
               el(
                 'th',
                 { scope: 'col' },
-                el('button', { type: 'button', class: 'link-btn', onclick: () => openRoundDialog(round), 'aria-label': `Edit the ${round.time} round` }, recordTime(round)),
+                el('button', { type: 'button', class: 'link-btn', onclick: () => openRoundDialog(round), 'aria-label': `Edit the ${formatClock(round.time)} round` }, recordTime(round)),
               ),
             ),
           ),
@@ -754,7 +763,7 @@ function lastReading(stats) {
   if (!stats.last) return '';
   const { last } = stats;
   const day = last.date && last.date !== localDate() ? ` ${shortDate(last.date)}` : '';
-  return `${volts(last.volts)} V · ${last.time}${day}`;
+  return `${volts(last.volts)} V · ${formatClock(last.time)}${day}`;
 }
 
 function rosterRow(battery, scopeKey) {
@@ -1017,8 +1026,8 @@ const voltField = (id, label, value) =>
   field(id, label, { inputmode: 'decimal', placeholder: '13.2', value: value == null ? '' : formatVolts(value) });
 
 function timeField(id, label, value) {
-  const made = field(id, label, { inputmode: 'numeric', placeholder: '14:05', value: value ?? '' });
-  const now = el('button', { type: 'button', class: 'btn', onclick: () => { made.input.value = nowClock(); } }, 'Now');
+  const made = field(id, label, { placeholder: '2:05 PM', value: formatClock(value ?? '') });
+  const now = el('button', { type: 'button', class: 'btn', onclick: () => { made.input.value = formatClock(nowClock()); } }, 'Now');
   return { input: made.input, block: el('div', { class: 'with-btn' }, made.block, now) };
 }
 
@@ -1035,7 +1044,7 @@ function readVolts(input, fail, what) {
 function readClock(input, fail, what) {
   const value = parseClock(input.value);
   if (Number.isNaN(value)) {
-    fail(`${what} should be a 24-hour time such as 14:05.`, input);
+    fail(`${what} should be a time such as 2:05 PM.`, input);
     return undefined;
   }
   return value;

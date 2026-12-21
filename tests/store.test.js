@@ -12,6 +12,7 @@ import {
   eventRounds,
   exportJson,
   findUse,
+  formatClock,
   formatVolts,
   historyCount,
   importJson,
@@ -45,12 +46,39 @@ test('voltages are read from what was typed', () => {
   assert.ok(Number.isNaN(parseVolts('25')));
 });
 
-test('times are read as 24-hour clock times', () => {
+test('typed times are read as 12-hour or 24-hour and saved as 24-hour', () => {
   assert.equal(parseClock('9:17'), '09:17');
   assert.equal(parseClock('1405'), '14:05');
+  assert.equal(parseClock('14:05'), '14:05');
+  assert.equal(parseClock('2:05 PM'), '14:05');
+  assert.equal(parseClock('2:05pm'), '14:05');
+  assert.equal(parseClock('205p'), '14:05');
+  assert.equal(parseClock('2pm'), '14:00');
+  assert.equal(parseClock('12:30 AM'), '00:30');
+  assert.equal(parseClock('12:30 pm'), '12:30');
+  assert.equal(parseClock('11:59 a.m.'), '11:59');
   assert.equal(parseClock(''), null);
   assert.ok(Number.isNaN(parseClock('25:00')));
-  assert.ok(Number.isNaN(parseClock('2pm')));
+  assert.ok(Number.isNaN(parseClock('13:00 pm')));
+  assert.ok(Number.isNaN(parseClock('9')));
+  assert.ok(Number.isNaN(parseClock('9:75')));
+});
+
+test('with no AM or PM, 1 to 6 means the afternoon unless a leading zero is typed', () => {
+  assert.equal(parseClock('2:05'), '14:05');
+  assert.equal(parseClock('6:59'), '18:59');
+  assert.equal(parseClock('7:00'), '07:00');
+  assert.equal(parseClock('02:05'), '02:05');
+  assert.equal(parseClock('2:05 am'), '02:05');
+});
+
+test('saved times are shown as 12-hour', () => {
+  assert.equal(formatClock('14:05'), '2:05 PM');
+  assert.equal(formatClock('09:17'), '9:17 AM');
+  assert.equal(formatClock('00:30'), '12:30 AM');
+  assert.equal(formatClock('12:00'), '12:00 PM');
+  assert.equal(formatClock(''), '');
+  assert.equal(parseClock(formatClock('18:45')), '18:45');
 });
 
 test('voltages are shown with one or two decimals', () => {

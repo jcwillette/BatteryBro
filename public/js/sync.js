@@ -18,9 +18,11 @@
 // not bring it back. Two devices that log the same match share one address,
 // so they end up with one log, not two.
 //
-// The demo event is practice, so its records stay on the device.
+// The demo event always happens "today" on each device, so its records are
+// shared with their day counted from the demo's first day ("D+0", "D+1")
+// in place of a date, and the demo event itself is not shared.
 
-import { DEMO_KEY } from './demo.js';
+import { DEMO_KEY, addDays, daysBetween } from './demo.js';
 import { tidyData } from './store.js';
 
 const STORAGE_KEY = 'battery-bro.sync';
@@ -46,37 +48,45 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export function flatten(data) {
   const flat = {};
   for (const b of data.batteries) flat[`batteries/${safeKey(b.id)}`] = b;
-  for (const u of data.uses) {
-    if (u.eventKey !== DEMO_KEY) flat[`uses/${safeKey(`${u.eventKey}|${u.matchId}`)}`] = u;
-  }
-  for (const r of data.rounds) {
-    if (r.eventKey !== DEMO_KEY) flat[`rounds/${safeKey(r.id)}`] = r;
-  }
+  const demoStart = data.events[DEMO_KEY]?.start_date;
+  const shared = (record) => (record.eventKey === DEMO_KEY ? { ...record, date: demoDay(record.date, demoStart) } : record);
+  for (const u of data.uses) flat[`uses/${safeKey(`${u.eventKey}|${u.matchId}`)}`] = shared(u);
+  for (const r of data.rounds) flat[`rounds/${safeKey(r.id)}`] = shared(r);
   for (const [key, e] of Object.entries(data.events)) {
     if (key !== DEMO_KEY) flat[`events/${safeKey(key)}`] = e;
   }
   return flat;
 }
 
+const DATE = /^\d{4}-\d\d-\d\d$/;
+const DEMO_DAY = /^D([+-]\d+)$/;
+
+/** A demo record's date as a day of the demo: "2027-03-02" -> "D+1" when the demo starts on 1 March. */
+const demoDay = (date, start) => (DATE.test(date) && DATE.test(start ?? '') ? `D${daysBetween(start, date) < 0 ? '' : '+'}${daysBetween(start, date)}` : date);
+
+/** And back, for the day the demo starts on this device. */
+const demoDate = (day, start) => (DEMO_DAY.test(day) && DATE.test(start ?? '') ? addDays(start, Number(DEMO_DAY.exec(day)[1])) : day);
+
 const stamp = (record) => `${record.date ?? ''} ${record.time ?? ''}`;
 
 /**
- * Build the saved data from records. `local` supplies the demo event's
- * records, which are not shared. The result is tidied, so it is always valid.
+ * Build the saved data from records. `local` supplies the demo event, which
+ * is not shared, and with it the date the demo's records fall on here. The
+ * result is tidied, so it is always valid.
  */
 export function unflatten(flat, local = null) {
   const raw = { batteries: [], uses: [], rounds: [], events: {} };
   for (const path of Object.keys(flat).sort()) {
     const kind = path.slice(0, path.indexOf('/'));
     const record = structuredClone(flat[path]);
-    if (kind === 'events') raw.events[record.key] = record;
-    else raw[kind].push(record);
+    if (kind === 'events') {
+      raw.events[record.key] = record;
+    } else {
+      if (record.eventKey === DEMO_KEY) record.date = demoDate(record.date, local?.events[DEMO_KEY]?.start_date);
+      raw[kind].push(record);
+    }
   }
-  if (local) {
-    raw.uses.push(...local.uses.filter((u) => u.eventKey === DEMO_KEY));
-    raw.rounds.push(...local.rounds.filter((r) => r.eventKey === DEMO_KEY));
-    if (local.events[DEMO_KEY]) raw.events[DEMO_KEY] = local.events[DEMO_KEY];
-  }
+  if (local?.events[DEMO_KEY]) raw.events[DEMO_KEY] = local.events[DEMO_KEY];
   raw.uses.sort((a, b) => stamp(a).localeCompare(stamp(b)));
   raw.rounds.sort((a, b) => stamp(a).localeCompare(stamp(b)));
   return tidyData(raw);
@@ -402,6 +412,8 @@ export function createSync({ cloud, storage, seed, onRemote = () => {}, onStatus
         }
         tellStatus();
       },
+      // The live feed stalled: read everything once, so nothing is missed.
+      () => readAll().catch(() => {}),
     );
   }
 

@@ -170,6 +170,12 @@ h1 {
   padding-bottom: 12px;
 }
 
+/* 12-hour times stay on one line */
+.matches .c-time,
+.matches .c-out {
+  white-space: nowrap;
+}
+
 /* Where the records are: its own line under the schedule's status */
 .records-note {
   display: block;
@@ -697,7 +703,7 @@ textarea::placeholder {
 
 .matches .list-head,
 .matches .row {
-  grid-template-columns: 56px 88px minmax(0, 1.1fr) 56px 56px 56px minmax(0, 1.6fr);
+  grid-template-columns: 56px 136px minmax(0, 1.1fr) 56px 56px 84px minmax(0, 1.6fr);
 }
 
 .roster .list-head,

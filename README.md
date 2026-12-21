@@ -69,9 +69,9 @@ Use it to show the page to someone or to practise logging.
 - It always happens today, so it reads the same whenever it is opened.
 - The schedule is made on the device. Nothing is fetched, and the other team
   numbers (9001 and up) are invented.
-- Anything logged at the demo is saved on the device only. Demo records are
-  not shared with other devices, and are left out of the "All events" numbers
-  and the spreadsheet export.
+- Anything logged at the demo is saved and shared like any other record, but
+  demo records are left out of the "All events" numbers and the spreadsheet
+  export.
 - "Automatic" never picks the demo. Pick another event to leave it; the page
   remembers that choice on the device.
 
@@ -130,7 +130,10 @@ and **Copy set-up link** makes a link that carries them to another device.
   battery and type the two voltages. After the match, open the same match and
   press **Now** beside "Out of bot at".
 - For a practice match, or with no internet, press **Add a match by hand**.
-- Times are 24-hour, on the device's clock.
+- Times are shown as 12-hour (`2:05 PM`), on the device's clock. A time can
+  be typed either way: `2:05 PM` or `14:05`. Typed with no AM or PM, 1:00 to
+  6:59 is taken as the afternoon. The spreadsheet export keeps 24-hour times,
+  so that it sorts correctly.
 
 ## Limits
 
