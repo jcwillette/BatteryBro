@@ -104,10 +104,11 @@ alone, and it logs batteries with neither: matches are then added by hand.
 3. Merge a change into `main`, or run the **Deploy** workflow from the
    **Actions** tab.
 
-The page is then served at `https://jcwillette.github.io/BatteryBro/`. (The
-app was first called Battery Bro; the repository, the database project and the
-browser storage names keep that name so that addresses and saved records do
-not change.)
+The page is then served at `https://jcwillette.github.io/Payday/`. (The app
+was first called Battery Bro. The database project and the browser storage
+names keep that name so that saved records do not change. The repository was
+renamed from `BatteryBro` to `Payday`, which moved the page from
+`https://jcwillette.github.io/BatteryBro/`; the old address no longer works.)
 
 ### 3. Build the sign-in details into the page (once)
 
