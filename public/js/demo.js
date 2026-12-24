@@ -107,7 +107,7 @@ function addDemoRecords(data, today) {
   data.uses.push({
     id: 'demo-practice-1',
     eventKey: DEMO_KEY,
-    matchId: 'x-demo-practice-1',
+    matchId: DEMO_PRACTICE_ID,
     label: 'P1',
     date: today,
     time: '08:15',
@@ -140,6 +140,25 @@ export function syncDemo(data, today) {
   }
   data.events[DEMO_KEY] = demoEvent(today);
   return true;
+}
+
+const DEMO_PRACTICE_ID = 'x-demo-practice-1';
+
+/**
+ * Practice matches no longer belong to the event that was on screen. Ones the
+ * crew logged while the demo was showing are real records, so they are moved
+ * out of the demo and filed under no event, where they show whichever event
+ * is picked. The demo's own example practice match stays. Returns true when
+ * anything moved.
+ */
+export function releaseDemoPractice(data) {
+  let moved = false;
+  for (const use of data.uses) {
+    if (use.eventKey !== DEMO_KEY || !use.matchId.startsWith('x-') || use.matchId === DEMO_PRACTICE_ID) continue;
+    use.eventKey = 'none';
+    moved = true;
+  }
+  return moved;
 }
 
 /** The data with the demo's records left out, so they never count in real numbers. */

@@ -1236,7 +1236,7 @@ dialog th.num {
   .matches .row {
     column-gap: 12px;
     grid-template-areas:
-      "match battery battery battery time"
+      "match battery battery time time"
       "match beak inbot end out"
       "notes notes notes notes notes";
     grid-template-columns: minmax(48px, max-content) auto auto auto minmax(0, 1fr);
