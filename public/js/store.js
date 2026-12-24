@@ -303,15 +303,6 @@ export function deleteUse(data, eventKey, matchId) {
 /** Whether a match log is for a practice match (its match id starts with "x-"). */
 export const isPractice = (use) => String(use?.matchId ?? '').startsWith('x-');
 
-/**
- * The match logs that carry a note on the battery or on the robot, newest
- * first, for one event or (eventKey null) for every event.
- */
-export const matchNotes = (data, eventKey = null) =>
-  data.uses
-    .filter((u) => (eventKey == null || u.eventKey === eventKey) && (u.notes || u.robotNotes))
-    .sort((a, b) => stamp(b).localeCompare(stamp(a)));
-
 // ---------- test rounds ----------
 
 const stamp = (record) => `${record.date} ${record.time}`;
@@ -402,6 +393,28 @@ export function batteryStats(data, batteryId, eventKey = null) {
     avgTest: average(tests.map((t) => t.volts)),
     last: readings.at(-1) ?? null,
   };
+}
+
+/**
+ * Everything written about one battery, newest first: the notes on the battery
+ * from its match logs and the notes from its test readings, each as
+ * { date, time, eventKey, label, notes }. `label` is the match, or 'Test'.
+ */
+export function batteryNotes(data, batteryId) {
+  const out = [];
+  for (const u of data.uses) {
+    if (u.batteryId === batteryId && u.notes) {
+      out.push({ date: u.date, time: u.time, eventKey: u.eventKey, label: u.label, notes: u.notes });
+    }
+  }
+  for (const r of data.rounds) {
+    for (const x of r.readings) {
+      if (x.batteryId === batteryId && x.notes) {
+        out.push({ date: r.date, time: r.time, eventKey: r.eventKey, label: 'Test', notes: x.notes });
+      }
+    }
+  }
+  return out.sort((a, b) => stamp(b).localeCompare(stamp(a)));
 }
 
 /** One battery's numbers at each event it has records for, newest event first. */

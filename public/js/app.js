@@ -25,6 +25,7 @@ import {
   activeRoster,
   addBattery,
   batteryByEvent,
+  batteryNotes,
   batteryStats,
   deleteBattery,
   deleteRound,
@@ -40,7 +41,6 @@ import {
   importJson,
   isPractice,
   loadData,
-  matchNotes,
   nameProblem,
   newId,
   offRoster,
@@ -547,12 +547,9 @@ const chip = (match) =>
 
 // ---------- Matches view ----------
 
-/** A match log's two notes on one line, each named. */
-function notesLine(use) {
-  return [use?.notes && `Battery: ${use.notes}`, use?.robotNotes && `Robot: ${use.robotNotes}`]
-    .filter(Boolean)
-    .join(' · ');
-}
+/** One named line of a log's notes. It stays on one line; the whole text shows on hover and in the log itself. */
+const noteLine = (tag, text) =>
+  text && el('span', { class: 'note', title: text }, el('span', { class: 'note-tag' }, tag), el('span', { class: 'note-text' }, text));
 
 /**
  * Every practice match, newest first. The list does not follow the event
@@ -648,10 +645,10 @@ function logRow(row, isNext) {
     cell('c-out num', 'Out', formatClock(use?.outAt ?? '')),
     el(
       'span',
-      { class: 'c-notes clip' },
-      [row.practice && use.eventKey !== eventKey() && eventNameOf(use.eventKey) && `At ${eventNameOf(use.eventKey)}`, notesLine(use)]
-        .filter(Boolean)
-        .join(' · '),
+      { class: 'c-notes' },
+      row.practice && use.eventKey !== eventKey() && noteLine('Event', eventNameOf(use.eventKey)),
+      noteLine('Battery', use?.notes),
+      noteLine('Robot', use?.robotNotes),
     ),
   );
 }
@@ -695,11 +692,11 @@ function matchesView() {
 const LOG_HINT =
   'Pre and End are the Battery Beak volts before and after the match. In bot is the volts shown in the robot. Out is when the battery came out of the robot.';
 
-function logList(rows, nextId = null) {
+function logList(rows, nextId = null, practice = false) {
   return [
     el(
       'div',
-      { class: 'list matches' },
+      { class: practice ? 'list matches is-practice' : 'list matches' },
       el(
         'div',
         { class: 'list-head' },
@@ -710,7 +707,6 @@ function logList(rows, nextId = null) {
         el('span', { class: 'num' }, 'In bot'),
         el('span', { class: 'num' }, 'End'),
         el('span', { class: 'num' }, 'Out'),
-        el('span', {}, 'Notes'),
       ),
       rows.map((row) => logRow(row, row.id === nextId)),
     ),
@@ -729,7 +725,7 @@ function practiceView() {
   );
   const parts = [sectionHead('Practice match log', rows.length || null, add)];
   if (rows.length) {
-    parts.push(logList(rows));
+    parts.push(logList(rows, null, true));
     parts.push(el('p', { class: 'hint' }, 'This list is the same whichever event is picked.'));
   } else {
     parts.push(
@@ -981,7 +977,7 @@ function batteriesView() {
   if (roster.length) {
     parts.push(rosterList(roster, scopeKey));
     parts.push(
-      el('p', { class: 'hint', style: 'margin-top: 12px' }, `${scope === 'all' ? 'All matches totals every practice and comp match at every event.' : 'This event totals the practice and comp matches at the event on screen.'} Pre and End are the Battery Beak before and after a match; averages are in volts. Press the star to tag a best battery, and pick a rank to put the batteries in order, 1 being the first pick. Press a name to rename it, take it off the roster or see it event by event.`),
+      el('p', { class: 'hint', style: 'margin-top: 12px' }, `${scope === 'all' ? 'All matches totals every practice and comp match at every event.' : 'This event totals the practice and comp matches at the event on screen.'} Pre and End are the Battery Beak before and after a match; averages are in volts. Press the star to tag a best battery, and pick a rank to put the batteries in order, 1 being the first pick. Press a name to rename it, take it off the roster, read its notes or see it event by event.`),
     );
   } else {
     parts.push(el('p', { class: 'hint' }, 'No batteries on the roster. Add the first one above.'));
@@ -989,45 +985,7 @@ function batteriesView() {
   if (off.length) {
     parts.push(sectionHead('Off the roster', off.length), rosterList(off, scopeKey));
   }
-  parts.push(notesSection(scopeKey), testsSection());
-  return parts;
-}
-
-/** Every note from the practice and comp matches in scope, newest first. */
-function notesSection(scopeKey) {
-  const data = countedData();
-  const logs = matchNotes(data, scopeKey);
-  const parts = [sectionHead('Match notes', logs.length || null)];
-  if (!logs.length) {
-    parts.push(
-      el('p', { class: 'hint' }, scopeKey == null
-        ? 'No notes on any match yet. Notes on the battery and on the robot are written when logging a match.'
-        : 'No notes at this event yet. Notes on the battery and on the robot are written when logging a match.'),
-    );
-    return parts;
-  }
-  const eventName = (key) => data.events[key]?.name ?? (key === NO_EVENT.key ? NO_EVENT.name : key);
-  parts.push(
-    el(
-      'ul',
-      { class: 'notes-list match-notes' },
-      logs.map((use) => {
-        const battery = use.batteryId ? findBattery(state.data, use.batteryId) : null;
-        const where = [
-          isPractice(use) ? `Practice ${use.label}` : use.label,
-          scopeKey == null && eventName(use.eventKey),
-          battery?.name,
-        ].filter(Boolean).join(' · ');
-        return el(
-          'li',
-          {},
-          el('b', {}, where),
-          use.notes && el('span', { class: 'note-line' }, el('span', { class: 'muted' }, 'Battery: '), use.notes),
-          use.robotNotes && el('span', { class: 'note-line' }, el('span', { class: 'muted' }, 'Robot: '), use.robotNotes),
-        );
-      }),
-    ),
-  );
+  parts.push(testsSection());
   return parts;
 }
 
@@ -1387,6 +1345,7 @@ function openBatteryDialog(battery) {
   const active = el('input', { type: 'checkbox', id: 'battery-active', checked: battery.active });
   const rank = battery.active ? rankSelect(battery, { id: 'battery-rank', class: 'field' }, 'Not ranked') : null;
   const history = batteryByEvent(countedData(), battery.id);
+  const written = batteryNotes(countedData(), battery.id);
   const records = historyCount(state.data, battery.id);
 
   openSheet({
@@ -1434,6 +1393,25 @@ function openBatteryDialog(battery) {
               ),
             )
           : el('p', { class: 'hint' }, 'No records yet.'),
+      ),
+      el(
+        'div',
+        { class: 'dialog-section' },
+        el('h3', {}, 'Notes on this battery', written.length ? el('span', { class: 'count' }, ` · ${written.length}`) : null),
+        written.length
+          ? el(
+              'ul',
+              { class: 'notes-list battery-notes' },
+              written.map((note) =>
+                el(
+                  'li',
+                  {},
+                  el('span', { class: 'muted' }, [note.label, !note.label.startsWith(shortDate(note.date)) && shortDate(note.date), eventNameOf(note.eventKey)].filter(Boolean).join(' · ')),
+                  el('span', { class: 'note-body' }, note.notes),
+                ),
+              ),
+            )
+          : el('p', { class: 'hint' }, 'Nothing written yet. Notes on battery from the match logs and notes from test rounds show here.'),
       ),
     ],
     onSave: (fail) => {
