@@ -1,5 +1,5 @@
 {
-  "name": "battery-bro",
+  "name": "payday",
   "version": "1.0.0",
   "description": "Tracks FRC robot batteries for the pit crew: which battery ran which match, voltage tests through the day, and how each battery does from event to event.",
   "private": true,

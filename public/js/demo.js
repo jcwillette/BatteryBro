@@ -114,8 +114,10 @@ function addDemoRecords(data, today) {
     batteryId: roster[0].id,
     beak: MORNING_VOLTS[0],
     inBot: 12.9,
+    endBeak: 12.4,
     outAt: '08:27',
-    notes: 'Practice match',
+    notes: '',
+    robotNotes: 'Practice match. Intake jammed once.',
   });
 }
 

@@ -39,10 +39,18 @@ test('a set-up link from a device on Automatic takes the other device off the de
 
 test('settings survive a save and load', () => {
   const storage = fakeStorage();
-  saveSettings({ ...DEFAULT_SETTINGS, apiKey: 'abc', view: 'foes' }, storage);
+  saveSettings({ ...DEFAULT_SETTINGS, apiKey: 'abc', view: 'practice' }, storage);
   const settings = loadSettings(storage);
   assert.equal(settings.apiKey, 'abc');
-  assert.equal(settings.view, 'foes');
+  assert.equal(settings.view, 'practice');
+});
+
+test('a device that was left on the old Tests tab opens on Battery data', () => {
+  const storage = fakeStorage();
+  saveSettings({ ...DEFAULT_SETTINGS, view: 'tests' }, storage);
+  assert.equal(loadSettings(storage).view, 'batteries');
+  saveSettings({ ...DEFAULT_SETTINGS, view: 'nonsense' }, storage);
+  assert.equal(loadSettings(storage).view, 'matches');
 });
 
 test('corrupt saved settings fall back to defaults', () => {

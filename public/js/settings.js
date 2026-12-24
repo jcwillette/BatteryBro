@@ -2,6 +2,7 @@
 
 export const DEFAULT_TEAM = '5687';
 
+// Named after the app's first name, Battery Bro, so that saved settings survive the rename.
 const STORAGE_KEY = 'battery-bro.settings';
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -12,9 +13,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // 'demo' (the demo event, shown until another is picked), 'auto', or an
   // event key such as '2027mepin'
   eventKey: 'demo',
-  view: 'matches', // 'matches' | 'tests' | 'batteries'
+  view: 'matches', // 'practice' | 'matches' (comp matches) | 'batteries' (battery data)
   scope: 'event', // battery statistics: 'event' | 'all'
 });
+
+const VIEWS = ['practice', 'matches', 'batteries'];
 
 export function cleanTeam(value) {
   const digits = String(value ?? '').replace(/\D/g, '');
@@ -45,7 +48,10 @@ export function effectiveFirst(settings, builtInUsername = '', builtInKey = '') 
 export function loadSettings(storage = globalThis.localStorage) {
   try {
     const saved = JSON.parse(storage.getItem(STORAGE_KEY) ?? '{}');
-    return { ...DEFAULT_SETTINGS, ...saved };
+    const settings = { ...DEFAULT_SETTINGS, ...saved };
+    // Test rounds had a tab of their own before they moved into Battery data.
+    if (!VIEWS.includes(settings.view)) settings.view = settings.view === 'tests' ? 'batteries' : DEFAULT_SETTINGS.view;
+    return settings;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

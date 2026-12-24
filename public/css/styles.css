@@ -493,7 +493,7 @@ dialog .hint.form-problem {
   font-weight: 700;
 }
 
-/* ---------- Battery Bro ---------- */
+/* ---------- Payday ---------- */
 
 /* Alliance colour and driver station, e.g. RED 2 */
 .chip {
@@ -703,13 +703,13 @@ textarea::placeholder {
 
 .matches .list-head,
 .matches .row {
-  grid-template-columns: 56px 136px minmax(0, 1.1fr) 56px 56px 84px minmax(0, 1.6fr);
+  grid-template-columns: 56px 136px minmax(0, 1.1fr) 56px 56px 56px 84px minmax(0, 1.6fr);
 }
 
 .roster .list-head,
 .roster .row {
   align-items: center;
-  grid-template-columns: 44px 56px minmax(0, 1.2fr) 72px 80px 88px 80px minmax(0, 1.1fr);
+  grid-template-columns: 44px 56px minmax(0, 1.2fr) 72px 72px 84px 72px 72px minmax(0, 1.1fr);
 }
 
 .row .name {
@@ -915,6 +915,24 @@ dialog textarea {
   grid-template-columns: 1fr 1fr;
 }
 
+/* A match's three voltages and the time the battery came out, on one line */
+.readings {
+  align-items: end;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.9fr);
+}
+
+.readings label {
+  white-space: nowrap;
+}
+
+dialog textarea.is-growing {
+  min-height: 44px;
+  overflow: hidden;
+  resize: none;
+}
+
 .with-btn {
   align-items: end;
   display: flex;
@@ -950,10 +968,15 @@ legend {
   padding: 0;
 }
 
-/* Choosing a battery: one row each, with its latest reading */
+/* Choosing a battery: two columns in rank order, read down the left then the
+   right, so a roster of twelve shows without scrolling */
 .choices {
   border: 1px solid var(--edge-strong);
   border-radius: var(--radius-control);
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--per-column, 1), auto);
   margin-top: 4px;
   overflow: hidden;
 }
@@ -964,11 +987,31 @@ legend {
   display: grid;
   font-size: var(--text-md);
   font-weight: 400;
-  gap: 12px;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 8px;
+  grid-template-columns: 20px 2ch minmax(0, 1fr);
   margin: 0;
   min-height: 44px;
   padding: 8px 12px;
+}
+
+.choice .clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice-rank {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.choice-rank.faint {
+  color: var(--faint);
+}
+
+.choice:has(input:checked) .choice-rank {
+  color: inherit;
 }
 
 dialog .choice {
@@ -978,8 +1021,12 @@ dialog .choice {
   margin-top: 0;
 }
 
-.choice + .choice {
+.choice:not(.is-top) {
   border-top: 1px solid var(--edge);
+}
+
+.choice.is-right {
+  border-left: 1px solid var(--edge);
 }
 
 .choice input {
@@ -1005,10 +1052,13 @@ dialog .choice {
   outline-offset: -2px;
 }
 
-.choice .reading {
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+/* Notes from the matches, on the Battery data tab */
+.match-notes li + li {
+  margin-top: 8px;
+}
+
+.match-notes .note-line {
+  display: block;
 }
 
 .check {
@@ -1182,14 +1232,32 @@ dialog th.num {
     color: inherit;
   }
 
-  /* Match, battery and the two voltages on one line; time, notes, out below */
+  /* Match, battery and time on one line; the three voltages and out below; then the notes */
   .matches .row {
     column-gap: 12px;
     grid-template-areas:
-      "match battery beak inbot"
-      "time notes notes out";
-    grid-template-columns: minmax(48px, max-content) minmax(0, 1fr) auto auto;
+      "match battery battery battery time"
+      "match beak inbot end out"
+      "notes notes notes notes notes";
+    grid-template-columns: minmax(48px, max-content) auto auto auto minmax(0, 1fr);
     row-gap: 2px;
+  }
+
+  .matches .c-end { grid-area: end; }
+
+  .matches .c-time,
+  .matches .c-out {
+    text-align: right;
+  }
+
+  .matches .num {
+    font-size: var(--text-sm);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .matches .c-notes {
+    white-space: normal;
   }
 
   .matches .c-match { grid-area: match; }
@@ -1218,25 +1286,52 @@ dialog th.num {
     white-space: nowrap;
   }
 
-  /* The latest reading drops under the battery's name */
   .choice {
-    grid-template-columns: 20px minmax(0, 1fr);
-    row-gap: 0;
+    padding-left: 8px;
+    padding-right: 8px;
   }
 
-  .choice .reading {
-    grid-column: 2;
-    text-align: left;
+  /* The three voltages on one line, the time out below them */
+  .readings {
+    gap: 8px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .readings > .with-btn {
+    grid-column: 1 / -1;
+  }
+
+  .readings label {
+    font-size: var(--text-xs);
+  }
+
+  .readings > .with-btn label {
+    font-size: var(--text-sm);
+  }
+
+  #sheet {
+    padding: 16px;
+  }
+
+  #sheet label,
+  #sheet fieldset {
+    margin-top: 12px;
+  }
+
+  #sheet .choice {
+    font-size: var(--text-sm);
+    gap: 6px;
+    margin-top: 0;
   }
 
   /* Star, name and rank on one line; the averages beneath; then use and latest reading */
   .roster .row {
     column-gap: 16px;
     grid-template-areas:
-      "star name name name rank"
-      "star beak inbot test test"
-      "star matches last last last";
-    grid-template-columns: 44px auto auto 1fr auto;
+      "star name name name name rank"
+      "star beak inbot end test test"
+      "star matches last last last last";
+    grid-template-columns: 44px auto auto auto 1fr auto;
     row-gap: 2px;
   }
 
@@ -1247,6 +1342,7 @@ dialog th.num {
   .roster .c-matches { grid-area: matches; }
   .roster .c-beak { grid-area: beak; }
   .roster .c-inbot { grid-area: inbot; }
+  .roster .c-end { grid-area: end; }
   .roster .c-test { grid-area: test; }
   .roster .c-last { grid-area: last; }
 

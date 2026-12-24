@@ -1,5 +1,5 @@
-// Page wiring: loads the match schedule, draws the three views (Matches,
-// Tests, Batteries) and the dialogs that log to them. The records themselves
+// Page wiring: loads the match schedule, draws the three views (Practice
+// match, Comp match, Battery data) and the dialogs that log to them. The records themselves
 // are handled in store.js.
 
 import { createCloud } from './cloud.js';
@@ -38,7 +38,9 @@ import {
   formatVolts,
   historyCount,
   importJson,
+  isPractice,
   loadData,
+  matchNotes,
   nameProblem,
   newId,
   offRoster,
@@ -57,7 +59,7 @@ import { addBackup, createSync } from './sync.js';
 import * as tba from './tba.js';
 
 const POLL_MS = 60_000; // Only while the event on screen is running today.
-const CACHE_KEY = 'battery-bro.cache';
+const CACHE_KEY = 'battery-bro.cache'; // the app's first name, kept so the saved schedule survives the rename
 
 const state = {
   settings: loadSettings(),
@@ -418,7 +420,7 @@ async function loadAll({ keepEvents = false } = {}) {
 function renderHeader() {
   const team = state.settings.team;
   $('kicker').textContent = `FRC ${team} · Pit crew`;
-  document.title = `Battery Bro · FRC ${team}`;
+  document.title = `Payday · FRC ${team}`;
   const event = state.event;
   let line = '';
   if (event) {
@@ -544,7 +546,23 @@ const chip = (match) =>
 
 // ---------- Matches view ----------
 
-/** The rows of the match log: scheduled matches first, then any logged by hand or left from a lost schedule. */
+/** A match log's two notes on one line, each named. */
+function notesLine(use) {
+  return [use?.notes && `Battery: ${use.notes}`, use?.robotNotes && `Robot: ${use.robotNotes}`]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** The practice matches logged at the event on screen, oldest first. */
+function practiceRows() {
+  const key = eventKey();
+  return state.data.uses
+    .filter((u) => u.eventKey === key && isPractice(u))
+    .map((use) => ({ id: use.matchId, label: use.label, match: null, date: use.date, time: use.time, use }))
+    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+}
+
+/** The rows of the comp match log: scheduled matches first, then any logged by hand or left from a lost schedule. */
 function logRows() {
   const key = eventKey();
   const scheduled = new Set(state.matches.map((m) => m.id));
@@ -556,7 +574,7 @@ function logRows() {
     use: findUse(state.data, key, match.id),
   }));
   const extra = state.data.uses
-    .filter((u) => u.eventKey === key && !scheduled.has(u.matchId))
+    .filter((u) => u.eventKey === key && !scheduled.has(u.matchId) && !isPractice(u))
     .map((use) => ({ id: use.matchId, label: use.label, match: null, date: use.date, time: use.time, use }));
   const all = [...rows, ...extra];
   // Without a schedule the playing order is unknown, so go by the clock.
@@ -582,7 +600,7 @@ function upNext(match) {
       el('p', { class: 'next-when' }, recordTime(when) || 'Time not posted', chip(match)),
       partners && el('p', { class: 'muted' }, partners),
       battery
-        ? el('p', { class: 'next-battery' }, batteryName(battery), use.beak != null && ` · beak ${volts(use.beak)} V`)
+        ? el('p', { class: 'next-battery' }, batteryName(battery), use.beak != null && ` · pre-match beak ${volts(use.beak)} V`)
         : el('p', { class: 'muted' }, 'No battery logged yet'),
     ),
     el(
@@ -608,10 +626,11 @@ function logRow(row, isNext) {
     el('span', { class: 'c-match' }, el('button', { type: 'button', class: 'link-btn', onclick: open }, row.label)),
     el('span', { class: 'c-time' }, recordTime(row)),
     el('span', { class: 'c-battery clip' }, use ? batteryName(battery) : el('span', { class: 'faint' }, match?.played ? 'Not logged' : 'Upcoming')),
-    cell('c-beak num', 'Beak', volts(use?.beak)),
+    cell('c-beak num', 'Pre', volts(use?.beak)),
     cell('c-inbot num', 'In bot', volts(use?.inBot)),
+    cell('c-end num', 'End', volts(use?.endBeak)),
     cell('c-out num', 'Out', formatClock(use?.outAt ?? '')),
-    el('span', { class: 'c-notes clip' }, use?.notes ?? ''),
+    el('span', { class: 'c-notes clip' }, notesLine(use)),
   );
 }
 
@@ -636,53 +655,81 @@ function matchesView() {
     parts.push(
       notice(
         'No matches posted yet',
-        el('p', {}, `${state.event?.name ?? 'This event'} has no schedule for team ${state.settings.team} yet. It appears here once FIRST posts it. A practice match can be added by hand.`),
+        el('p', {}, `${state.event?.name ?? 'This event'} has no schedule for team ${state.settings.team} yet. It appears here once FIRST posts it. Practice matches are logged on the Practice match tab.`),
       ),
     );
   }
 
   const addByHand = el('button', { type: 'button', class: 'btn', onclick: () => openUseDialog(null) }, 'Add a match by hand');
-  parts.push(sectionHead('Match log', rows.length || null, addByHand));
+  parts.push(sectionHead('Comp match log', rows.length || null, addByHand));
   if (rows.length) {
-    parts.push(
-      el(
-        'div',
-        { class: 'list matches' },
-        el(
-          'div',
-          { class: 'list-head' },
-          el('span', {}, 'Match'),
-          el('span', {}, 'Time'),
-          el('span', {}, 'Battery'),
-          el('span', { class: 'num' }, 'Beak'),
-          el('span', { class: 'num' }, 'In bot'),
-          el('span', { class: 'num' }, 'Out'),
-          el('span', {}, 'Notes'),
-        ),
-        rows.map((row) => logRow(row, row.id === upcoming?.id)),
-      ),
-      el('p', { class: 'hint', style: 'margin-top: 12px' }, 'Beak and In bot are volts before the match. Out is when the battery came out of the robot.'),
-    );
+    parts.push(logList(rows, upcoming?.id));
   } else {
     parts.push(el('p', { class: 'hint' }, 'Nothing logged at this event yet.'));
   }
   return parts;
 }
 
-// ---------- Tests view ----------
+const LOG_HINT =
+  'Pre and End are the Battery Beak volts before and after the match. In bot is the volts shown in the robot. Out is when the battery came out of the robot.';
 
-function testsView() {
+function logList(rows, nextId = null) {
+  return [
+    el(
+      'div',
+      { class: 'list matches' },
+      el(
+        'div',
+        { class: 'list-head' },
+        el('span', {}, 'Match'),
+        el('span', {}, 'Time'),
+        el('span', {}, 'Battery'),
+        el('span', { class: 'num' }, 'Pre'),
+        el('span', { class: 'num' }, 'In bot'),
+        el('span', { class: 'num' }, 'End'),
+        el('span', { class: 'num' }, 'Out'),
+        el('span', {}, 'Notes'),
+      ),
+      rows.map((row) => logRow(row, row.id === nextId)),
+    ),
+    el('p', { class: 'hint', style: 'margin-top: 12px' }, LOG_HINT),
+  ];
+}
+
+// ---------- Practice match view ----------
+
+function practiceView() {
+  const rows = practiceRows();
+  const add = el(
+    'button',
+    { type: 'button', class: 'btn btn-primary', onclick: () => openUseDialog(null, { practice: true }) },
+    'Add a practice match',
+  );
+  const parts = [sectionHead('Practice match log', rows.length || null, add)];
+  if (rows.length) {
+    parts.push(logList(rows));
+  } else {
+    parts.push(
+      el('p', { class: 'hint' }, 'No practice matches logged at this event yet. Add one for each practice match: the battery, its voltages, and what happened to the robot.'),
+    );
+  }
+  return parts;
+}
+
+// ---------- Test rounds (a section of Battery data) ----------
+
+function testsSection() {
   const rounds = eventRounds(state.data, eventKey());
   const roster = activeRoster(state.data);
   const add = el(
     'button',
-    { type: 'button', class: 'btn btn-primary', disabled: !roster.length, onclick: () => openRoundDialog(null) },
+    { type: 'button', class: 'btn', disabled: !roster.length, onclick: () => openRoundDialog(null) },
     'New test round',
   );
   const parts = [sectionHead('Test rounds', rounds.length || null, add)];
 
   if (!roster.length) {
-    parts.push(el('p', { class: 'hint' }, 'Add a battery on the Batteries tab first.'));
+    parts.push(el('p', { class: 'hint' }, 'Add a battery above first.'));
     return parts;
   }
   if (!rounds.length) {
@@ -818,8 +865,9 @@ function rosterRow(battery, scopeKey) {
     ),
     el('span', { class: 'c-name clip' }, el('button', { type: 'button', class: 'link-btn', onclick: open }, battery.name)),
     cell('c-matches num', 'Matches', String(stats.matches)),
-    cell('c-beak num', 'Beak', volts(stats.avgBeak)),
+    cell('c-beak num', 'Pre', volts(stats.avgBeak)),
     cell('c-inbot num', 'In bot', volts(stats.avgInBot)),
+    cell('c-end num', 'End', volts(stats.avgEndBeak)),
     cell('c-test num', 'Tests', volts(stats.avgTest)),
     el('span', { class: 'c-last clip' }, lastReading(stats)),
   );
@@ -836,8 +884,9 @@ function rosterList(batteries, scopeKey) {
       el('span', {}, 'Rank'),
       el('span', {}, 'Battery'),
       el('span', { class: 'num' }, 'Matches'),
-      el('span', { class: 'num' }, 'Avg beak'),
+      el('span', { class: 'num' }, 'Avg pre'),
       el('span', { class: 'num' }, 'Avg in bot'),
+      el('span', { class: 'num' }, 'Avg end'),
       el('span', { class: 'num' }, 'Avg test'),
       el('span', {}, 'Latest reading'),
     ),
@@ -902,14 +951,14 @@ function batteriesView() {
     'div',
     { class: 'views is-small', role: 'group', 'aria-label': 'Numbers from' },
     scopeButton('event', 'This event'),
-    scopeButton('all', 'All events'),
+    scopeButton('all', 'All matches'),
   );
 
   const parts = [addForm, problem, sectionHead('Roster', roster.length || null, scopeSwitch)];
   if (roster.length) {
     parts.push(rosterList(roster, scopeKey));
     parts.push(
-      el('p', { class: 'hint', style: 'margin-top: 12px' }, 'Press the star to tag a best battery. Pick a rank to put the batteries in order, 1 being the first pick; ranked batteries are listed first. Averages are in volts. Press a name to rename it, take it off the roster or see it event by event.'),
+      el('p', { class: 'hint', style: 'margin-top: 12px' }, `${scope === 'all' ? 'All matches totals every practice and comp match at every event.' : 'This event totals the practice and comp matches at the event on screen.'} Pre and End are the Battery Beak before and after a match; averages are in volts. Press the star to tag a best battery, and pick a rank to put the batteries in order, 1 being the first pick. Press a name to rename it, take it off the roster or see it event by event.`),
     );
   } else {
     parts.push(el('p', { class: 'hint' }, 'No batteries on the roster. Add the first one above.'));
@@ -917,6 +966,45 @@ function batteriesView() {
   if (off.length) {
     parts.push(sectionHead('Off the roster', off.length), rosterList(off, scopeKey));
   }
+  parts.push(notesSection(scopeKey), testsSection());
+  return parts;
+}
+
+/** Every note from the practice and comp matches in scope, newest first. */
+function notesSection(scopeKey) {
+  const data = countedData();
+  const logs = matchNotes(data, scopeKey);
+  const parts = [sectionHead('Match notes', logs.length || null)];
+  if (!logs.length) {
+    parts.push(
+      el('p', { class: 'hint' }, scopeKey == null
+        ? 'No notes on any match yet. Notes on the battery and on the robot are written when logging a match.'
+        : 'No notes at this event yet. Notes on the battery and on the robot are written when logging a match.'),
+    );
+    return parts;
+  }
+  const eventName = (key) => data.events[key]?.name ?? (key === NO_EVENT.key ? NO_EVENT.name : key);
+  parts.push(
+    el(
+      'ul',
+      { class: 'notes-list match-notes' },
+      logs.map((use) => {
+        const battery = use.batteryId ? findBattery(state.data, use.batteryId) : null;
+        const where = [
+          isPractice(use) ? `Practice ${use.label}` : use.label,
+          scopeKey == null && eventName(use.eventKey),
+          battery?.name,
+        ].filter(Boolean).join(' · ');
+        return el(
+          'li',
+          {},
+          el('b', {}, where),
+          use.notes && el('span', { class: 'note-line' }, el('span', { class: 'muted' }, 'Battery: '), use.notes),
+          use.robotNotes && el('span', { class: 'note-line' }, el('span', { class: 'muted' }, 'Robot: '), use.robotNotes),
+        );
+      }),
+    ),
+  );
   return parts;
 }
 
@@ -944,7 +1032,7 @@ function render({ force = false } = {}) {
   lastSignature = signature;
 
   const view = state.settings.view;
-  const parts = view === 'tests' ? testsView() : view === 'batteries' ? batteriesView() : matchesView();
+  const parts = view === 'practice' ? practiceView() : view === 'batteries' ? batteriesView() : matchesView();
   $('app').replaceChildren(...parts.flat().filter(Boolean));
 }
 
@@ -1022,6 +1110,16 @@ function field(id, label, attrs = {}) {
   return { input, block: el('div', {}, el('label', { for: id }, label), input) };
 }
 
+/** A notes box that starts one line tall and grows with what is typed, so an empty one takes little room. */
+function growingText(attrs, value) {
+  const box = el('textarea', { rows: '1', class: 'is-growing', ...attrs }, value ?? '');
+  box.addEventListener('input', () => {
+    box.style.height = 'auto';
+    box.style.height = `${box.scrollHeight + 2}px`;
+  });
+  return box;
+}
+
 const voltField = (id, label, value) =>
   field(id, label, { inputmode: 'decimal', placeholder: '13.2', value: value == null ? '' : formatVolts(value) });
 
@@ -1052,8 +1150,11 @@ function readClock(input, fail, what) {
 
 // ---------- dialog: one match's battery ----------
 
-/** `row` is a line of the match log, or null to add a match by hand. */
-function openUseDialog(row) {
+/**
+ * `row` is a line of a match log, or null to add a match by hand: a practice
+ * match with `practice`, otherwise a comp match the schedule does not have.
+ */
+function openUseDialog(row, { practice = false } = {}) {
   const key = eventKey();
   const byHand = !row;
   const use = row?.use ?? null;
@@ -1062,11 +1163,20 @@ function openUseDialog(row) {
   const logged = use?.batteryId ? findBattery(state.data, use.batteryId) : null;
   const options = logged && !logged.active ? [...roster, logged] : roster;
 
-  const label = field('use-label', 'Match', { placeholder: 'Practice 2', maxlength: '20' });
-  const beak = voltField('use-beak', 'Beak voltage', use?.beak);
-  const inBot = voltField('use-inbot', 'In bot voltage', use?.inBot);
+  const label = field('use-label', practice ? 'Practice match' : 'Match', { placeholder: practice ? 'P2' : 'Q14', maxlength: '20' });
+  const beak = voltField('use-beak', 'Pre-match beak', use?.beak);
+  const inBot = voltField('use-inbot', 'In bot', use?.inBot);
+  const endBeak = voltField('use-end', 'End-match beak', use?.endBeak);
+  endBeak.input.placeholder = '12.4';
+  inBot.input.placeholder = '12.8';
   const out = timeField('use-out', 'Out of bot at', use?.outAt);
-  const notes = el('textarea', { id: 'use-notes', rows: '2' }, use?.notes ?? '');
+  const notes = growingText({ id: 'use-notes' }, use?.notes);
+  const robotNotes = growingText(
+    { id: 'use-robot-notes', placeholder: 'What happened, and what changed since the last match' },
+    use?.robotNotes,
+  );
+  // Two columns, read down the left one and then the right one, so the whole roster shows at once.
+  const perColumn = Math.ceil(options.length / 2);
 
   const choices = el(
     'fieldset',
@@ -1075,25 +1185,26 @@ function openUseDialog(row) {
     options.length
       ? el(
           'div',
-          { class: 'choices' },
-          options.map((battery) => {
-            const stats = batteryStats(state.data, battery.id, key);
-            const reading = lastReading(batteryStats(countedData(), battery.id, null));
-            return el(
+          { class: 'choices', style: `--per-column: ${perColumn}` },
+          options.map((battery, index) =>
+            el(
               'label',
-              { class: 'choice' },
+              { class: `choice${index >= perColumn ? ' is-right' : ''}${index % perColumn ? '' : ' is-top'}` },
               el('input', { type: 'radio', name: 'battery', value: battery.id, checked: battery.id === use?.batteryId }),
-              el('span', { class: 'clip' }, batteryName(battery)),
+              battery.rank != null
+                ? el('span', { class: 'choice-rank' }, el('span', { class: 'visually-hidden' }, 'Rank '), String(battery.rank))
+                : el('span', { class: 'choice-rank faint' }, el('span', { class: 'visually-hidden' }, 'Not ranked'), el('span', { 'aria-hidden': 'true' }, '–')),
               el(
                 'span',
-                { class: 'reading muted' },
-                reading || 'No readings',
-                stats.matches ? ` · ${stats.matches} ${stats.matches === 1 ? 'match' : 'matches'} here` : '',
+                { class: 'clip' },
+                battery.best && el('span', { class: 'best-mark' }, star(true), el('span', { class: 'visually-hidden' }, 'Best battery: ')),
+                battery.name,
+                !battery.active && el('span', { class: 'muted' }, ' (off roster)'),
               ),
-            );
-          }),
+            ),
+          ),
         )
-      : el('p', { class: 'hint' }, 'The roster is empty. Add a battery on the Batteries tab first.'),
+      : el('p', { class: 'hint' }, 'The roster is empty. Add a battery on the Battery data tab first.'),
   );
 
   const meta = row?.match
@@ -1101,30 +1212,34 @@ function openUseDialog(row) {
     : row?.time ? [recordTime(row)] : null;
 
   const form = openSheet({
-    title: byHand ? 'Add a match' : `${row.label} battery`,
+    title: byHand ? (practice ? 'Add a practice match' : 'Add a match') : `${row.label} battery`,
     meta,
+    wide: true,
     body: [
       byHand && label.block,
       choices,
-      el('div', { class: 'pair' }, beak.block, inBot.block),
-      out.block,
-      el('label', { for: 'use-notes' }, 'Notes'),
+      el('div', { class: 'readings' }, beak.block, inBot.block, endBeak.block, out.block),
+      el('label', { for: 'use-notes' }, 'Notes on battery'),
       notes,
+      el('label', { for: 'use-robot-notes' }, 'Notes on robot'),
+      robotNotes,
     ],
     onSave: (fail) => {
       const name = label.input.value.trim();
-      if (byHand && !name) return fail('Give the match a name, such as Practice 2.', label.input), false;
-      const beakValue = readVolts(beak.input, fail, 'Beak voltage');
+      if (byHand && !name) return fail(`Give the match a name, such as ${practice ? 'P2' : 'Q14'}.`, label.input), false;
+      const beakValue = readVolts(beak.input, fail, 'Pre-match beak voltage');
       if (beakValue === undefined) return false;
       const inBotValue = readVolts(inBot.input, fail, 'In bot voltage');
       if (inBotValue === undefined) return false;
+      const endValue = readVolts(endBeak.input, fail, 'End-match beak voltage');
+      if (endValue === undefined) return false;
       const outAt = readClock(out.input, fail, 'Out of bot');
       if (outAt === undefined) return false;
       const batteryId = form.querySelector('input[name="battery"]:checked')?.value ?? null;
       if (byHand && !batteryId) return fail('Choose the battery that went in.'), false;
       saveUse(state.data, {
         eventKey: key,
-        matchId: byHand ? `x-${newId()}` : row.id,
+        matchId: byHand ? `${practice ? 'x' : 'c'}-${newId()}` : row.id,
         label: byHand ? name : row.label,
         // A match's own start time when known; otherwise when it was logged.
         date: row?.date || use?.date || localDate(),
@@ -1132,8 +1247,10 @@ function openUseDialog(row) {
         batteryId,
         beak: beakValue,
         inBot: inBotValue,
+        endBeak: endValue,
         outAt: outAt ?? '',
         notes: notes.value,
+        robotNotes: robotNotes.value,
       });
       if (rememberEvent(state.data, state.event)) persist();
       return true;
@@ -1141,6 +1258,7 @@ function openUseDialog(row) {
     onDelete: use ? () => deleteUse(state.data, key, use.matchId) : null,
     deleteLabel: 'Clear this log',
   });
+  for (const box of [notes, robotNotes]) box.dispatchEvent(new Event('input'));
   if (byHand) label.input.focus();
 }
 
@@ -1268,8 +1386,9 @@ function openBatteryDialog(battery) {
                 el('thead', {}, el('tr', {},
                   el('th', { scope: 'col' }, 'Event'),
                   el('th', { scope: 'col', class: 'num' }, 'Matches'),
-                  el('th', { scope: 'col', class: 'num' }, 'Avg beak'),
+                  el('th', { scope: 'col', class: 'num' }, 'Avg pre'),
                   el('th', { scope: 'col', class: 'num' }, 'Avg in bot'),
+                  el('th', { scope: 'col', class: 'num' }, 'Avg end'),
                   el('th', { scope: 'col', class: 'num' }, 'Avg test'))),
                 el('tbody', {}, history.map(({ event, stats }) =>
                   el('tr', {},
@@ -1277,6 +1396,7 @@ function openBatteryDialog(battery) {
                     el('td', { class: 'num' }, String(stats.matches)),
                     el('td', { class: 'num' }, volts(stats.avgBeak)),
                     el('td', { class: 'num' }, volts(stats.avgInBot)),
+                    el('td', { class: 'num' }, volts(stats.avgEndBeak)),
                     el('td', { class: 'num' }, volts(stats.avgTest))))),
               ),
             )
@@ -1422,11 +1542,11 @@ function start() {
   $('settings-form').addEventListener('submit', onSettingsSubmit);
   $('copy-link').addEventListener('click', copyShareLink);
   $('export-json').addEventListener('click', () => {
-    download(`battery-bro-backup-${localDate()}.json`, exportJson(state.data), 'application/json');
+    download(`payday-backup-${localDate()}.json`, exportJson(state.data), 'application/json');
     $('backup-result').textContent = 'Backup saved to this device’s downloads.';
   });
   $('export-csv').addEventListener('click', () => {
-    download(`battery-bro-${localDate()}.csv`, toCsv(withoutDemo(state.data)), 'text/csv');
+    download(`payday-${localDate()}.csv`, toCsv(withoutDemo(state.data)), 'text/csv');
     $('backup-result').textContent = 'Spreadsheet saved to this device’s downloads.';
   });
   $('import-json').addEventListener('click', () => $('import-file').click());
