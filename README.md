@@ -27,9 +27,9 @@ its look and its way of getting match data.
   crew's own order, 1 being the first pick: ranked batteries are listed ahead
   of the rest, in rank order, with their rank beside the name. Each battery
   shows its number of matches and average voltages, for this event or for
-  **All matches** (every practice and comp match at every event). Below the
-  roster are the **match notes** for the same matches, and the **test
-  rounds**: a test round is one pass over the batteries with the Battery Beak,
+  **All matches** (every practice and comp match at every event). Press a
+  battery's name to read the **notes on that battery** from its match logs
+  and test rounds. Below the roster are the **test rounds**: a test round is one pass over the batteries with the Battery Beak,
   shown side by side, one line per battery, so a battery that is fading
   through the day stands out.
 

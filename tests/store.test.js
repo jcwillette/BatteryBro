@@ -6,6 +6,7 @@ import {
   activeRoster,
   addBattery,
   batteryByEvent,
+  batteryNotes,
   batteryStats,
   deleteBattery,
   emptyData,
@@ -18,7 +19,6 @@ import {
   importJson,
   isPractice,
   loadData,
-  matchNotes,
   nameProblem,
   parseClock,
   parseVolts,
@@ -246,8 +246,11 @@ test('a match log keeps the end-match voltage and the notes on the robot', () =>
   assert.equal(batteryStats(data, 'seed-sb', 'e').avgEndBeak, 12.3);
   // Only notes on the robot is enough to keep a log.
   assert.ok(saveUse(data, { eventKey: 'e', matchId: 'qm1', label: 'Q1', robotNotes: 'tipped over' }));
-  assert.deepEqual(matchNotes(data, 'e').map((u) => u.label).sort(), ['P1', 'Q1']);
-  assert.equal(matchNotes(data).length, 2 + seedData().uses.filter((u) => u.notes).length);
+  // A battery's notes: from its match logs and its test readings, newest first, without the robot's.
+  saveUse(data, { eventKey: 'e', matchId: 'x-2', label: 'P2', date: '2027-01-02', time: '10:00', batteryId: 'seed-sb', notes: 'ran hot', robotNotes: 'new wheels' });
+  assert.deepEqual(batteryNotes(data, 'seed-sb').map((n) => [n.label, n.notes]).slice(0, 1), [['P2', 'ran hot']]);
+  assert.equal(batteryNotes(data, 'seed-sb').some((n) => n.notes === 'new wheels'), false);
+  assert.deepEqual(batteryNotes(data, 'seed-ra').map((n) => n.label), ['Test']);
 });
 
 test('the spreadsheet has one line per record', () => {
