@@ -572,6 +572,8 @@ const eventNameOf = (key) => state.data.events[key]?.name ?? (key === NO_EVENT.k
 
 /** A practice match's time always carries its date, since the list runs across events. */
 function practiceTime(record) {
+  // A match named after its date and time already says when it was.
+  if (record.label === `${shortDate(record.date)} ${formatClock(record.time)}`) return '';
   if (!record.time) return shortDate(record.date);
   return record.date ? `${shortDate(record.date)} ${formatClock(record.time)}` : formatClock(record.time);
 }
@@ -1185,7 +1187,12 @@ function openUseDialog(row, { practice = false } = {}) {
   const logged = use?.batteryId ? findBattery(state.data, use.batteryId) : null;
   const options = logged && !logged.active ? [...roster, logged] : roster;
 
-  const label = field('use-label', practice ? 'Practice match' : 'Match', { placeholder: practice ? 'P2' : 'Q14', maxlength: '20' });
+  // A new practice match is named after the moment it is added; the name can be typed over.
+  const label = field('use-label', practice ? 'Practice match' : 'Match', {
+    placeholder: practice ? 'P2' : 'Q14',
+    maxlength: '20',
+    value: byHand && practice ? `${shortDate(localDate())} ${formatClock(nowClock())}` : '',
+  });
   const beak = voltField('use-beak', 'Pre-match beak', use?.beak);
   const inBot = voltField('use-inbot', 'In bot', use?.inBot);
   const endBeak = voltField('use-end', 'End-match beak', use?.endBeak);
@@ -1282,7 +1289,10 @@ function openUseDialog(row, { practice = false } = {}) {
     deleteLabel: 'Clear this log',
   });
   for (const box of [notes, robotNotes]) box.dispatchEvent(new Event('input'));
-  if (byHand) label.input.focus();
+  if (byHand) {
+    label.input.focus();
+    label.input.select();
+  }
 }
 
 // ---------- dialog: a test round ----------
