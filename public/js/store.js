@@ -5,9 +5,17 @@
 // Shape of the saved data:
 //   batteries: [{ id, name, best, rank, active, addedAt }]
 // `rank` is the crew's own order, 1 for the first pick, or null when unranked.
-//   uses:      [{ id, eventKey, matchId, label, date, time, batteryId, beak, inBot, outAt, notes }]
+//   uses:      [{ id, eventKey, matchId, label, date, time, batteryId, beak, inBot, endBeak, outAt, notes, robotNotes }]
+// In a match log, `beak` is the Battery Beak voltage before the match, `inBot`
+// the voltage shown in the robot, and `endBeak` the Battery Beak voltage after
+// the match. `notes` is about the battery; `robotNotes` is about the robot:
+// what happened that match and what was changed since the one before.
+// `endBeak` and `robotNotes` were added later and are only saved when filled
+// in, so a log made before them is unchanged. A practice match has a matchId that starts with "x-".
 //   rounds:    [{ id, eventKey, date, time, readings: [{ batteryId, volts, notes }] }]
 //   events:    { [eventKey]: { key, name, start_date, end_date } }
+// The storage names below say "battery-bro", the app's first name, so that
+// records saved before it was renamed Payday are still found.
 // Voltages are numbers or null. Dates are "YYYY-MM-DD". Times are saved as 24-hour "HH:MM" and shown as 12-hour.
 
 const STORAGE_KEY = 'battery-bro.data';
@@ -102,7 +110,7 @@ export function tidyData(raw) {
   const known = new Set(data.batteries.map((b) => b.id));
   for (const u of Array.isArray(raw.uses) ? raw.uses : []) {
     if (!u?.id || !u.eventKey || !u.matchId) continue;
-    data.uses.push({
+    const use = {
       id: String(u.id),
       eventKey: String(u.eventKey),
       matchId: String(u.matchId),
@@ -114,7 +122,10 @@ export function tidyData(raw) {
       inBot: volts(u.inBot),
       outAt: text(u.outAt),
       notes: text(u.notes),
-    });
+    };
+    if (Number.isFinite(u.endBeak)) use.endBeak = u.endBeak;
+    if (text(u.robotNotes).trim()) use.robotNotes = u.robotNotes.trim();
+    data.uses.push(use);
   }
   for (const r of Array.isArray(raw.rounds) ? raw.rounds : []) {
     if (!r?.id || !r.eventKey) continue;
@@ -274,8 +285,12 @@ export function saveUse(data, entry) {
     outAt: entry.outAt ?? '',
     notes: (entry.notes ?? '').trim(),
   };
+  if (entry.endBeak != null) use.endBeak = entry.endBeak;
+  if ((entry.robotNotes ?? '').trim()) use.robotNotes = entry.robotNotes.trim();
   data.uses = data.uses.filter((u) => u !== existing);
-  const blank = !use.batteryId && use.beak == null && use.inBot == null && !use.outAt && !use.notes;
+  const blank =
+    !use.batteryId && use.beak == null && use.inBot == null && use.endBeak == null &&
+    !use.outAt && !use.notes && !use.robotNotes;
   if (blank && !entry.keepBlank) return null;
   data.uses.push(use);
   return use;
@@ -285,9 +300,17 @@ export function deleteUse(data, eventKey, matchId) {
   data.uses = data.uses.filter((u) => !(u.eventKey === eventKey && u.matchId === matchId));
 }
 
-/** Matches typed in by hand at an event (their ids start with "x-"). */
-export const handMatches = (data, eventKey) =>
-  data.uses.filter((u) => u.eventKey === eventKey && u.matchId.startsWith('x-'));
+/** Whether a match log is for a practice match (its match id starts with "x-"). */
+export const isPractice = (use) => String(use?.matchId ?? '').startsWith('x-');
+
+/**
+ * The match logs that carry a note on the battery or on the robot, newest
+ * first, for one event or (eventKey null) for every event.
+ */
+export const matchNotes = (data, eventKey = null) =>
+  data.uses
+    .filter((u) => (eventKey == null || u.eventKey === eventKey) && (u.notes || u.robotNotes))
+    .sort((a, b) => stamp(b).localeCompare(stamp(a)));
 
 // ---------- test rounds ----------
 
@@ -350,7 +373,8 @@ const average = (values) =>
 
 /**
  * One battery's numbers, for one event or (eventKey null) for every event:
- * { matches, avgBeak, avgInBot, tests, avgTest, last }.
+ * { matches, avgBeak, avgInBot, avgEndBeak, tests, avgTest, last }.
+ * Practice and competition matches are counted together.
  * `last` is the newest voltage taken off the robot (a beak reading before a
  * match or a test), as { volts, date, time }, or null.
  */
@@ -373,6 +397,7 @@ export function batteryStats(data, batteryId, eventKey = null) {
     matches: uses.length,
     avgBeak: average(beaks.map((u) => u.beak)),
     avgInBot: average(uses.filter((u) => u.inBot != null).map((u) => u.inBot)),
+    avgEndBeak: average(uses.filter((u) => u.endBeak != null).map((u) => u.endBeak)),
     tests: tests.length,
     avgTest: average(tests.map((t) => t.volts)),
     last: readings.at(-1) ?? null,
@@ -389,8 +414,11 @@ export function batteryByEvent(data, batteryId) {
 // ---------- backup ----------
 
 export function exportJson(data) {
-  return JSON.stringify({ app: 'battery-bro', ...data }, null, 2);
+  return JSON.stringify({ app: 'payday', ...data }, null, 2);
 }
+
+// Backups made while the app was called Battery Bro are still read.
+const BACKUP_NAMES = ['payday', 'battery-bro'];
 
 /** Read a backup file. Returns { data } or { problem }. */
 export function importJson(text) {
@@ -398,10 +426,10 @@ export function importJson(text) {
   try {
     raw = JSON.parse(text);
   } catch {
-    return { problem: 'That file is not a Battery Bro backup.' };
+    return { problem: 'That file is not a Payday backup.' };
   }
-  if (raw?.app !== 'battery-bro' || !Array.isArray(raw.batteries)) {
-    return { problem: 'That file is not a Battery Bro backup.' };
+  if (!BACKUP_NAMES.includes(raw?.app) || !Array.isArray(raw.batteries)) {
+    return { problem: 'That file is not a Payday backup.' };
   }
   return { data: tidyData(raw) };
 }
@@ -419,16 +447,17 @@ export function toCsv(data) {
   const eventName = (key) => data.events[key]?.name ?? (key === NO_EVENT.key ? NO_EVENT.name : key);
   const rows = [];
   for (const u of data.uses) {
-    rows.push([eventName(u.eventKey), u.date, u.time, 'Match', u.label, name(u.batteryId),
-      formatVolts(u.beak), formatVolts(u.inBot), u.outAt, u.notes]);
+    rows.push([eventName(u.eventKey), u.date, u.time, isPractice(u) ? 'Practice match' : 'Comp match', u.label,
+      name(u.batteryId), formatVolts(u.beak), formatVolts(u.inBot), formatVolts(u.endBeak), u.outAt, u.notes, u.robotNotes ?? '']);
   }
   for (const r of data.rounds) {
     for (const x of r.readings) {
       rows.push([eventName(r.eventKey), r.date, r.time, 'Test', '', name(x.batteryId),
-        formatVolts(x.volts), '', '', x.notes]);
+        formatVolts(x.volts), '', '', '', x.notes, '']);
     }
   }
   rows.sort((a, b) => `${a[1]} ${a[2]}`.localeCompare(`${b[1]} ${b[2]}`));
-  const header = ['Event', 'Date', 'Time', 'Kind', 'Match', 'Battery', 'Beak V', 'In bot V', 'Out of bot', 'Notes'];
+  const header = ['Event', 'Date', 'Time', 'Kind', 'Match', 'Battery', 'Pre-match beak V', 'In bot V', 'End-match beak V',
+    'Out of bot', 'Notes on battery', 'Notes on robot'];
   return [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }

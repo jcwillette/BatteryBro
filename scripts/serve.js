@@ -38,5 +38,5 @@ createServer(async (request, response) => {
     response.writeHead(404).end('Not found');
   }
 }).listen(PORT, () => {
-  console.log(`Battery Bro is running at http://localhost:${PORT}`);
+  console.log(`Payday is running at http://localhost:${PORT}`);
 });

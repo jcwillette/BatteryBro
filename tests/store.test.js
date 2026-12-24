@@ -16,7 +16,9 @@ import {
   formatVolts,
   historyCount,
   importJson,
+  isPractice,
   loadData,
+  matchNotes,
   nameProblem,
   parseClock,
   parseVolts,
@@ -212,13 +214,46 @@ test('records survive being saved and loaded again', () => {
 test('a backup can be exported and imported', () => {
   const data = seedData();
   assert.deepEqual(importJson(exportJson(data)).data, data);
-  assert.match(importJson('not json').problem, /not a Battery Bro backup/);
-  assert.match(importJson('{"batteries": []}').problem, /not a Battery Bro backup/);
+  assert.match(importJson('not json').problem, /not a Payday backup/);
+  assert.match(importJson('{"batteries": []}').problem, /not a Payday backup/);
+});
+
+test('a backup made when the app was called Battery Bro is still read', () => {
+  const data = seedData();
+  const old = JSON.stringify({ app: 'battery-bro', ...data });
+  assert.deepEqual(importJson(old).data, data);
+});
+
+test('a match log made before the new fields loads unchanged', () => {
+  const data = seedData();
+  assert.deepEqual(tidyData(JSON.parse(JSON.stringify(data))), data);
+  assert.equal('endBeak' in data.uses[0], false);
+  assert.equal('robotNotes' in data.uses[0], false);
+});
+
+test('a match log keeps the end-match voltage and the notes on the robot', () => {
+  const data = seedData();
+  const use = saveUse(data, {
+    eventKey: 'e', matchId: 'x-1', label: 'P1', batteryId: 'seed-sb',
+    beak: 13.4, inBot: 12.9, endBeak: 12.3, notes: ' warm ', robotNotes: ' swapped the intake belt ',
+  });
+  assert.equal(use.endBeak, 12.3);
+  assert.equal(use.notes, 'warm');
+  assert.equal(use.robotNotes, 'swapped the intake belt');
+  assert.deepEqual(tidyData(JSON.parse(JSON.stringify(data))), data);
+  assert.equal(isPractice(use), true);
+  assert.equal(isPractice(data.uses[0]), false);
+  assert.equal(batteryStats(data, 'seed-sb', 'e').avgEndBeak, 12.3);
+  // Only notes on the robot is enough to keep a log.
+  assert.ok(saveUse(data, { eventKey: 'e', matchId: 'qm1', label: 'Q1', robotNotes: 'tipped over' }));
+  assert.deepEqual(matchNotes(data, 'e').map((u) => u.label).sort(), ['P1', 'Q1']);
+  assert.equal(matchNotes(data).length, 2 + seedData().uses.filter((u) => u.notes).length);
 });
 
 test('the spreadsheet has one line per record', () => {
   const lines = toCsv(seedData()).trim().split('\r\n');
   assert.equal(lines.length, 1 + 10 + 22);
-  assert.equal(lines[0], 'Event,Date,Time,Kind,Match,Battery,Beak V,In bot V,Out of bot,Notes');
-  assert.equal(lines[1], 'Girls Behind the Glass,2026-11-08,08:03,Test,,Green Jewel,13.3,,,');
+  assert.equal(lines[0], 'Event,Date,Time,Kind,Match,Battery,Pre-match beak V,In bot V,End-match beak V,Out of bot,Notes on battery,Notes on robot');
+  assert.equal(lines[1], 'Girls Behind the Glass,2026-11-08,08:03,Test,,Green Jewel,13.3,,,,,');
+  assert.ok(lines.includes('Girls Behind the Glass,2026-11-08,09:08,Comp match,Q2,Sweetie Bell,14.0,12.8,,09:17,,'));
 });

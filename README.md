@@ -1,4 +1,4 @@
-# Battery Bro
+# Payday
 
 A web page for an FRC pit crew. It replaces the battery spreadsheet: which
 battery went into the robot for which match, the voltage checks made through
@@ -11,20 +11,26 @@ its look and its way of getting match data.
 
 ## What it does
 
-- **Matches.** Lists team 5687's matches at the event (qualification, playoff
-  and finals). For each one the pit logs the battery, its voltage on the
-  Battery Beak, its voltage in the robot, the time it came out, and notes. The
-  next match is shown large at the top.
-- **Tests.** A test round is one pass over the batteries with the Battery Beak.
-  The page shows the rounds side by side, one line per battery, so a battery
-  that is fading through the day stands out.
-- **Batteries.** The roster. Add, rename or retire a battery at any time; a
+- **Practice match.** The practice matches, added by hand. Each one is logged
+  the same way as a comp match.
+- **Comp match.** Lists team 5687's matches at the event (qualification,
+  playoff and finals). For each one the pit picks the battery from a
+  two-column list in rank order, and logs its pre-match voltage on the Battery
+  Beak, its voltage in the robot, its end-match voltage on the Battery Beak,
+  the time it came out, notes on the battery, and notes on the robot (what
+  happened that match and what was changed since the one before). The next
+  match is shown large at the top.
+- **Battery data.** The roster. Add, rename or retire a battery at any time; a
   retired battery keeps its records. Press the star to tag a **best battery**:
-  it gets a gold star everywhere and is listed first when choosing a battery
-  for a match. Pick a **rank** to put the batteries in the crew's own order,
-  1 being the first pick: ranked batteries are listed ahead of the rest, in
-  rank order, with their rank beside the name. Each battery shows its number of matches and average voltages,
-  for this event or for all events.
+  it gets a gold star everywhere. Pick a **rank** to put the batteries in the
+  crew's own order, 1 being the first pick: ranked batteries are listed ahead
+  of the rest, in rank order, with their rank beside the name. Each battery
+  shows its number of matches and average voltages, for this event or for
+  **All matches** (every practice and comp match at every event). Below the
+  roster are the **match notes** for the same matches, and the **test
+  rounds**: a test round is one pass over the batteries with the Battery Beak,
+  shown side by side, one line per battery, so a battery that is fading
+  through the day stands out.
 
 Matches are labelled the way the pit writes them: `Q13` for qualification 13,
 `M7` for playoff match 7, `F2` for final 2.
@@ -70,7 +76,7 @@ Use it to show the page to someone or to practise logging.
 - The schedule is made on the device. Nothing is fetched, and the other team
   numbers (9001 and up) are invented.
 - Anything logged at the demo is saved and shared like any other record, but
-  demo records are left out of the "All events" numbers and the spreadsheet
+  demo records are left out of the "All matches" numbers and the spreadsheet
   export.
 - "Automatic" never picks the demo. Pick another event to leave it; the page
   remembers that choice on the device.
@@ -97,7 +103,10 @@ alone, and it logs batteries with neither: matches are then added by hand.
 3. Merge a change into `main`, or run the **Deploy** workflow from the
    **Actions** tab.
 
-The page is then served at `https://jcwillette.github.io/BatteryBro/`.
+The page is then served at `https://jcwillette.github.io/BatteryBro/`. (The
+app was first called Battery Bro; the repository, the database project and the
+browser storage names keep that name so that addresses and saved records do
+not change.)
 
 ### 3. Build the sign-in details into the page (once)
 
@@ -139,7 +148,7 @@ and **Copy set-up link** makes a link that carries them to another device.
 
 - The shared records need no sign-in, so anyone who has the page can change
   them, the same as anyone who could pick up the pit's paper tracker. The
-  database only accepts Battery Bro records and never a change older than
+  database only accepts Payday records and never a change older than
   the one it holds (`database.rules.json`).
 - "Later" is judged by each device's own clock. A device whose clock is set
   wrong by hours can win or lose against another device's change to the same
