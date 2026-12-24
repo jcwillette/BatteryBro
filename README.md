@@ -11,8 +11,9 @@ its look and its way of getting match data.
 
 ## What it does
 
-- **Practice match.** The practice matches, added by hand. Each one is logged
-  the same way as a comp match.
+- **Practice match.** The practice matches, added by hand: practice at the
+  shop and practice matches at events, in one list that stays the same
+  whichever event is picked. Each one is logged the same way as a comp match.
 - **Comp match.** Lists team 5687's matches at the event (qualification,
   playoff and finals). For each one the pit picks the battery from a
   two-column list in rank order, and logs its pre-match voltage on the Battery

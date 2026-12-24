@@ -5,7 +5,7 @@
 import { createCloud } from './cloud.js';
 import { CLOUD_URL } from './cloud-config.js';
 import { BUILT_IN_API_KEY, BUILT_IN_FIRST_KEY, BUILT_IN_FIRST_USERNAME } from './config.js';
-import { DEMO_KEY, demoEvent, demoMatches, isDemo, syncDemo, withoutDemo } from './demo.js';
+import { DEMO_KEY, demoEvent, demoMatches, isDemo, releaseDemoPractice, syncDemo, withoutDemo } from './demo.js';
 import { localDate, pickEvent, sortEvents } from './events.js';
 import * as first from './first.js';
 import { nextMatch, teamKey, teamMatches } from './matches.js';
@@ -221,6 +221,7 @@ function takeInShared() {
   sharedWaiting = true;
   if (isTyping()) return;
   sharedWaiting = false;
+  releaseDemoPractice(state.data);
   persist();
   fillEventSelect();
   render();
@@ -553,13 +554,26 @@ function notesLine(use) {
     .join(' · ');
 }
 
-/** The practice matches logged at the event on screen, oldest first. */
+/**
+ * Every practice match, newest first. The list does not follow the event
+ * picker: practice at the shop and practice matches at any event are all here.
+ */
 function practiceRows() {
-  const key = eventKey();
-  return state.data.uses
-    .filter((u) => u.eventKey === key && isPractice(u))
-    .map((use) => ({ id: use.matchId, label: use.label, match: null, date: use.date, time: use.time, use }))
-    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  return countedData().uses
+    .filter(isPractice)
+    .map((use) => ({ id: use.matchId, label: use.label, match: null, date: use.date, time: use.time, use, practice: true }))
+    .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+}
+
+/** Where a new practice match is filed: under the event on screen, or under no event while the demo is showing. */
+const practiceKey = () => (isDemo(state.event) ? NO_EVENT.key : eventKey());
+
+const eventNameOf = (key) => state.data.events[key]?.name ?? (key === NO_EVENT.key ? '' : key);
+
+/** A practice match's time always carries its date, since the list runs across events. */
+function practiceTime(record) {
+  if (!record.time) return shortDate(record.date);
+  return record.date ? `${shortDate(record.date)} ${formatClock(record.time)}` : formatClock(record.time);
 }
 
 /** The rows of the comp match log: scheduled matches first, then any logged by hand or left from a lost schedule. */
@@ -624,13 +638,19 @@ function logRow(row, isNext) {
       },
     },
     el('span', { class: 'c-match' }, el('button', { type: 'button', class: 'link-btn', onclick: open }, row.label)),
-    el('span', { class: 'c-time' }, recordTime(row)),
+    el('span', { class: 'c-time' }, row.practice ? practiceTime(row) : recordTime(row)),
     el('span', { class: 'c-battery clip' }, use ? batteryName(battery) : el('span', { class: 'faint' }, match?.played ? 'Not logged' : 'Upcoming')),
     cell('c-beak num', 'Pre', volts(use?.beak)),
     cell('c-inbot num', 'In bot', volts(use?.inBot)),
     cell('c-end num', 'End', volts(use?.endBeak)),
     cell('c-out num', 'Out', formatClock(use?.outAt ?? '')),
-    el('span', { class: 'c-notes clip' }, notesLine(use)),
+    el(
+      'span',
+      { class: 'c-notes clip' },
+      [row.practice && use.eventKey !== eventKey() && eventNameOf(use.eventKey) && `At ${eventNameOf(use.eventKey)}`, notesLine(use)]
+        .filter(Boolean)
+        .join(' · '),
+    ),
   );
 }
 
@@ -708,9 +728,10 @@ function practiceView() {
   const parts = [sectionHead('Practice match log', rows.length || null, add)];
   if (rows.length) {
     parts.push(logList(rows));
+    parts.push(el('p', { class: 'hint' }, 'This list is the same whichever event is picked.'));
   } else {
     parts.push(
-      el('p', { class: 'hint' }, 'No practice matches logged at this event yet. Add one for each practice match: the battery, its voltages, and what happened to the robot.'),
+      el('p', { class: 'hint' }, 'No practice matches logged yet. Add one for each practice match, at the shop or at an event: the battery, its voltages, and what happened to the robot.'),
     );
   }
   return parts;
@@ -1155,7 +1176,8 @@ function readClock(input, fail, what) {
  * match with `practice`, otherwise a comp match the schedule does not have.
  */
 function openUseDialog(row, { practice = false } = {}) {
-  const key = eventKey();
+  // A log that exists stays with the event it was made at.
+  const key = row?.use?.eventKey ?? (practice ? practiceKey() : eventKey());
   const byHand = !row;
   const use = row?.use ?? null;
   const roster = activeRoster(state.data);
@@ -1209,6 +1231,7 @@ function openUseDialog(row, { practice = false } = {}) {
 
   const meta = row?.match
     ? [recordTime(row), chip(row.match), row.match.played ? 'Played' : 'Not played yet']
+    : row?.practice ? [practiceTime(row), eventNameOf(key)]
     : row?.time ? [recordTime(row)] : null;
 
   const form = openSheet({
@@ -1252,7 +1275,7 @@ function openUseDialog(row, { practice = false } = {}) {
         notes: notes.value,
         robotNotes: robotNotes.value,
       });
-      if (rememberEvent(state.data, state.event)) persist();
+      if (key === eventKey() && rememberEvent(state.data, state.event)) persist();
       return true;
     },
     onDelete: use ? () => deleteUse(state.data, key, use.matchId) : null,
@@ -1504,6 +1527,7 @@ function finishImport(replace) {
   if (replace && pendingImport) {
     state.data = sync ? addBackup(state.data, pendingImport) : pendingImport;
     syncDemo(state.data, localDate());
+    releaseDemoPractice(state.data);
     persist();
     fillEventSelect();
     render();
@@ -1535,7 +1559,9 @@ function start() {
   }
   // Keep the first-run records, so they are still there after a reload.
   // With sharing on, this also notes anything not yet sent.
-  if (syncDemo(state.data, localDate()) || !loadData() || sync) persist();
+  const demoMoved = syncDemo(state.data, localDate());
+  const released = releaseDemoPractice(state.data);
+  if (demoMoved || released || !loadData() || sync) persist();
 
   $('open-settings').addEventListener('click', openSettings);
   $('cancel-settings').addEventListener('click', () => $('settings').close());

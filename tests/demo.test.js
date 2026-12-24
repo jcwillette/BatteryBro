@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DEMO_KEY, addDays, demoEvent, demoMatches, syncDemo, withoutDemo } from '../public/js/demo.js';
+import { DEMO_KEY, addDays, demoEvent, demoMatches, releaseDemoPractice,
+  syncDemo, withoutDemo } from '../public/js/demo.js';
 import { nextMatch, teamMatches } from '../public/js/matches.js';
 import { seedData } from '../public/js/seed.js';
 import { batteryStats, emptyData, eventRounds, tidyData } from '../public/js/store.js';
@@ -79,4 +80,15 @@ test('withoutDemo keeps demo records out of the all-events numbers', () => {
   assert.notDeepEqual(batteryStats(data, 'seed-sb', null), before);
   assert.deepEqual(batteryStats(withoutDemo(data), 'seed-sb', null), before);
   assert.equal(DEMO_KEY in withoutDemo(data).events, false);
+});
+
+test('practice matches logged while the demo was showing are kept as real records', () => {
+  const data = seedData();
+  syncDemo(data, '2027-03-01');
+  data.uses.push({ ...data.uses.find((u) => u.eventKey === DEMO_KEY), id: 'mine', matchId: 'x-mine', label: 'P7' });
+  assert.equal(releaseDemoPractice(data), true);
+  assert.equal(data.uses.find((u) => u.matchId === 'x-mine').eventKey, 'none');
+  assert.equal(data.uses.find((u) => u.matchId === 'x-demo-practice-1').eventKey, DEMO_KEY);
+  assert.equal(withoutDemo(data).uses.some((u) => u.matchId === 'x-mine'), true);
+  assert.equal(releaseDemoPractice(data), false);
 });
