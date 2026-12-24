@@ -4,7 +4,7 @@
 
 import { createCloud } from './cloud.js';
 import { CLOUD_URL } from './cloud-config.js';
-import { BUILT_IN_API_KEY, BUILT_IN_FIRST_KEY, BUILT_IN_FIRST_USERNAME } from './config.js';
+import { BUILD, BUILT_IN_API_KEY, BUILT_IN_FIRST_KEY, BUILT_IN_FIRST_USERNAME } from './config.js';
 import { DEMO_KEY, demoEvent, demoMatches, isDemo, releaseDemoPractice, syncDemo, withoutDemo } from './demo.js';
 import { localDate, pickEvent, sortEvents } from './events.js';
 import * as first from './first.js';
@@ -1524,6 +1524,29 @@ function finishImport(replace) {
   pendingImport = null;
 }
 
+// ---------- keeping the page up to date ----------
+
+const UPDATE_KEY = 'payday.updated-for';
+
+/**
+ * Ask whether a newer version of the page has been published and, if so,
+ * load it. It waits while something is being typed, and tries only once for
+ * each version, so a browser that keeps serving its old copy cannot loop.
+ */
+async function checkForUpdate() {
+  if (!BUILD || document.visibilityState !== 'visible' || isTyping()) return;
+  try {
+    const response = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const latest = response.ok ? (await response.json())?.v : null;
+    if (!latest || latest === BUILD || isTyping()) return;
+    if (sessionStorage.getItem(UPDATE_KEY) === latest) return;
+    sessionStorage.setItem(UPDATE_KEY, latest);
+    location.reload();
+  } catch {
+    // Offline, or storage blocked: carry on with the version that is open.
+  }
+}
+
 // ---------- start ----------
 
 function refreshIfLive() {
@@ -1600,6 +1623,10 @@ function start() {
   loadAll();
   setInterval(refreshIfLive, POLL_MS);
   document.addEventListener('visibilitychange', refreshIfLive);
+
+  checkForUpdate();
+  setInterval(checkForUpdate, 5 * POLL_MS);
+  document.addEventListener('visibilitychange', checkForUpdate);
 }
 
 start();
